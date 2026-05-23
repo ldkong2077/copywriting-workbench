@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>文案工作台 - 多模型对比融合</title>
+<link rel="stylesheet" href="/static/style.css">
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.min.js"></script>
+</head>
+<body>
+
+<div class="header">
+    <div>
+        <h1>文案工作台</h1>
+        <div class="subtitle">多模型并行生成 · 并列对比 · 融合推荐 · 审核辅助</div>
+    </div>
+    <div class="header-actions">
+        <button class="dark-mode-toggle" onclick="toggleDarkMode()" id="darkModeBtn" title="切换暗黑模式">🌙 暗黑模式</button>
+        <button class="btn-icon" onclick="toggleByokPanel()">🔑 配置Key</button>
+    </div>
+</div>
+
+<div class="container">
+
+    <div class="error-toast" id="errorToast">
+        <span class="toast-msg" id="toastMsg"></span>
+        <button class="toast-close" onclick="hideError()" title="关闭">✕</button>
+    </div>
+
+    <!-- 模式切换 -->
+    <div class="mode-tabs">
+        <button class="mode-tab active" onclick="switchMode('generate')">
+            <span class="tab-icon">🆕</span> 从零生成
+        </button>
+        <button class="mode-tab" onclick="switchMode('optimize')">
+            <span class="tab-icon">✏️</span> 草稿优化
+        </button>
+        <button class="mode-tab" onclick="switchMode('review')">
+            <span class="tab-icon">🔍</span> 审核辅助
+        </button>
+    </div>
+
+    <!-- ==================== 生成模式 ==================== -->
+    <div class="mode-panel active" id="generatePanel">
+        <div class="panel">
+            <h3>📝 写作需求</h3>
+            <div class="form-group">
+                <label>写作主题 *</label>
+                <input type="text" id="genTopic" placeholder="例如：写一篇关于新能源汽车续航焦虑的科普文章" oninput="updateWordCount(this, 'genTopicCount')">
+                <div class="word-count" id="genTopicCount">0 字</div>
+            </div>
+            <div class="form-group">
+                <label>具体要求 *</label>
+                <textarea id="genRequirements" placeholder="描述你的具体要求，例如：&#10;- 面向25-35岁城市白领&#10;- 语言通俗易懂，避免过于技术化&#10;- 需要有实际案例支撑观点&#10;- 结尾给出实用建议" oninput="updateWordCount(this, 'genReqCount')"></textarea>
+                <div class="word-count" id="genReqCount">0 字</div>
+            </div>
+            <div class="form-row">
+                <div class="form-group">
+                    <label>字数要求</label>
+                    <input type="number" id="genWordCount" placeholder="例如：1500">
+                </div>
+                <div class="form-group">
+                    <label>必须包含（逗号分隔）</label>
+                    <input type="text" id="genMustInclude" placeholder="例如：比亚迪,特斯拉,宁德时代">
+                </div>
+                <div class="form-group">
+                    <label>必须避免（逗号分隔）</label>
+                    <input type="text" id="genMustAvoid" placeholder="例如：过于技术化,堆砌参数">
+                </div>
+            </div>
+            <div class="form-group">
+                <label>风格参考（可选）</label>
+                <textarea id="genStyleSample" style="min-height:80px" placeholder="粘贴一段你喜欢的文案风格样例，AI会模仿其语言风格..."></textarea>
+            </div>
+        </div>
+
+        <div class="panel">
+            <h3>🎯 目标场景</h3>
+            <div class="scene-selector" id="genSceneSelector"></div>
+        </div>
+
+        <div class="panel">
+            <h3>🤖 选择对比模型</h3>
+            <div id="genModelSlots"></div>
+            <button class="btn btn-outline btn-sm" onclick="addGenModelSlot()" style="margin-top:12px">+ 添加模型</button>
+            <div class="hint" style="font-size:12px;color:#888;margin-top:8px">
+                💡 同一份需求，多个模型同时生成，对比选优。至少2个，最多4个。
+            </div>
+            <div id="genCapabilityCards" style="margin-top:12px;display:flex;flex-wrap:wrap;gap:8px"></div>
+        </div>
+
+        <div class="actions">
+            <button class="btn btn-primary btn-lg" id="genBtn" onclick="startGenerate()">
+                🚀 开始生成
+            </button>
+            <button class="btn btn-outline" onclick="loadGenerateSample()">加载样例</button>
+        </div>
+    </div>
+
+    <!-- ==================== 优化模式 ==================== -->
+    <div class="mode-panel" id="optimizePanel">
+        <div class="panel">
+            <h3>✏️ 原始草稿</h3>
+            <div class="form-group">
+                <textarea id="optDraft" style="min-height:200px" placeholder="在此粘贴你的草稿..." oninput="updateWordCount(this, 'optDraftCount')"></textarea>
+                <div class="word-count" id="optDraftCount">0 字</div>
+            </div>
+            <div class="form-group">
+                <label>优化要求</label>
+                <textarea id="optRequirements" style="min-height:100px" placeholder="描述你希望优化的方向，例如：&#10;- 去除AI味，让表达更自然&#10;- 增强开头吸引力&#10;- 优化段落结构" oninput="updateWordCount(this, 'optReqCount')"></textarea>
+                <div class="word-count" id="optReqCount">0 字</div>
+            </div>
+        </div>
+
+        <div class="panel">
+            <h3>🎯 目标场景</h3>
+            <div class="scene-selector" id="optSceneSelector"></div>
+        </div>
+
+        <div class="panel">
+            <h3>🤖 选择对比模型</h3>
+            <div id="optModelSlots"></div>
+            <button class="btn btn-outline btn-sm" onclick="addOptModelSlot()" style="margin-top:12px">+ 添加模型</button>
+            <div class="hint" style="font-size:12px;color:#888;margin-top:8px">
+                💡 同一份草稿，多个模型同时优化，对比选优。至少2个，最多4个。
+            </div>
+            <div id="optCapabilityCards" style="margin-top:12px;display:flex;flex-wrap:wrap;gap:8px"></div>
+        </div>
+
+        <div class="actions">
+            <button class="btn btn-primary btn-lg" id="optBtn" onclick="startOptimize()">
+                🚀 开始优化
+            </button>
+        </div>
+    </div>
+
+    <!-- ==================== 审核模式 ==================== -->
+    <div class="mode-panel" id="reviewPanel">
+        <div class="panel">
+            <h3>📄 待审核文案</h3>
+            <div class="form-group">
+                <textarea id="reviewContent" style="min-height:200px" placeholder="在此粘贴需要审核的文案..." oninput="updateWordCount(this, 'reviewContentCount')"></textarea>
+                <div class="word-count" id="reviewContentCount">0 字</div>
+            </div>
+            <div class="form-group">
+                <label>或上传文件</label>
+                <input type="file" id="reviewFileInput" accept=".txt,.docx,.pdf,.png,.jpg,.jpeg" onchange="handleReviewFile(this)">
+                <div class="hint">支持 .txt, .docx, .pdf, .png, .jpg, .jpeg（扫描件请使用图片格式）</div>
+            </div>
+        </div>
+
+        <div class="panel">
+            <h3>🎯 目标场景</h3>
+            <div class="scene-selector" id="reviewSceneSelector"></div>
+        </div>
+
+        <div class="panel">
+            <h3>🤖 审核模型</h3>
+            <div id="reviewModelSlots"></div>
+            <div class="hint" style="font-size:12px;color:#888;margin-top:8px">
+                💡 两个模型交叉审核同一份文案，相互验证找出共识与分歧。
+            </div>
+            <div id="reviewCapabilityCards" style="margin-top:12px;display:flex;flex-wrap:wrap;gap:8px"></div>
+        </div>
+
+        <div class="panel">
+            <h3>📋 审核维度</h3>
+            <div class="module-grid" id="reviewModuleGrid" style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px"></div>
+            <div style="display:flex;gap:10px;margin-top:12px">
+                <button class="btn btn-outline btn-sm" onclick="selectAllModules()">全选</button>
+                <button class="btn btn-outline btn-sm" onclick="deselectAllModules()">取消</button>
+                <button class="btn btn-outline btn-sm" onclick="selectDefaultModules()">恢复默认</button>
+            </div>
+        </div>
+
+        <div class="actions">
+            <button class="btn btn-primary btn-lg" id="reviewBtn" onclick="startReview()">
+                🔍 开始审核
+            </button>
+        </div>
+    </div>
+
+    <!-- ==================== 进度 ==================== -->
+    <div class="progress-section" id="progressSection">
+        <h3 id="progressTitle">处理中...</h3>
+        <div class="progress-bar-wrap">
+            <div class="progress-bar" id="progressBar" style="width: 0%"></div>
+        </div>
+        <div class="progress-text" id="progressText">
+            <span id="progressTextContent">准备中...</span>
+            <span class="pulsing-dots" id="pulsingDots"><span></span><span></span><span></span></span>
+        </div>
+    </div>
+
+    <!-- ==================== 对比结果 ==================== -->
+    <div class="comparison-view" id="comparisonView">
+        <div class="comparison-header">
+            <h3 id="comparisonTitle">生成结果对比</h3>
+            <div style="display:flex;gap:8px">
+                <button class="btn btn-outline btn-sm" onclick="copyAllVersions()">📋 复制所有版本</button>
+                <button class="btn btn-outline btn-sm" id="fusionBtn" onclick="showFusionPanel()" style="display:none">🔀 融合推荐</button>
+                <button class="btn btn-outline btn-sm" onclick="confirmResetAll()">🔄 重新开始</button>
+            </div>
+        </div>
+        <div class="comparison-grid" id="comparisonGrid"></div>
+    </div>
+
+    <!-- ==================== 融合面板 ==================== -->
+    <div class="fusion-panel" id="fusionPanel">
+        <h3>🔀 融合推荐</h3>
+        <p id="fusionEditionHint" style="font-size:12px;color:#888;margin-bottom:12px"></p>
+        <div class="fusion-main-select">
+            <label style="font-weight:600;font-size:14px">选择主版本：</label>
+            <select id="fusionMainVersion" style="flex:1;padding:8px;border:1px solid #d0d5dd;border-radius:6px"></select>
+        </div>
+        <div class="fusion-instructions" id="fusionInstructions">
+            <label style="font-weight:600;font-size:14px;display:block;margin-bottom:8px">融合指令：</label>
+            <div id="instructionList"></div>
+            <button class="btn btn-outline btn-sm" onclick="addFusionInstruction()" style="margin-top:8px">+ 添加指令</button>
+        </div>
+        <div class="form-group">
+            <label>用于融合的模型</label>
+            <select id="fusionModelSelect" style="width:100%;padding:8px;border:1px solid #d0d5dd;border-radius:6px"></select>
+        </div>
+        <div class="actions">
+            <button class="btn btn-primary" onclick="executeFusion()">🔀 执行融合</button>
+            <button class="btn btn-outline" onclick="hideFusionPanel()">取消</button>
+        </div>
+        <div class="fusion-result" id="fusionResult">
+            <h4>✅ 融合结果</h4>
+            <div class="fusion-result-content" id="fusionResultContent"></div>
+            <div class="actions" style="margin-top:12px">
+                <button class="btn btn-success btn-sm" onclick="copyFusionResult()">📋 复制文案</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==================== 审核结果 ==================== -->
+    <div class="comparison-view" id="reviewResultView">
+        <div class="comparison-header">
+            <h3>审核结果</h3>
+            <div style="display:flex;gap:8px">
+                <button class="btn btn-outline btn-sm" onclick="downloadReviewResult('txt')">📥 下载TXT</button>
+                <button class="btn btn-outline btn-sm" onclick="downloadReviewResult('docx')">📥 下载Word</button>
+                <button class="btn btn-outline btn-sm" onclick="confirmResetAll()">🔄 重新开始</button>
+            </div>
+        </div>
+        <div id="reviewResultContent" style="background:var(--bg-card);border-radius:12px;padding:24px;box-shadow:0 1px 3px var(--shadow);line-height:1.8;font-size:14px;white-space:pre-wrap"></div>
+    </div>
+
+</div>
+
+<!-- 确认对话框 -->
+<div class="confirm-overlay" id="confirmOverlay">
+    <div class="confirm-dialog">
+        <h4>⚠️ 确认重置</h4>
+        <p>确定要重新开始吗？当前所有结果将被清除。</p>
+        <div class="confirm-actions">
+            <button class="btn btn-primary btn-sm" onclick="doResetAll()">确定重置</button>
+            <button class="btn btn-outline btn-sm" onclick="cancelReset()">取消</button>
+        </div>
+    </div>
+</div>
+
+<!-- 页脚 -->
+<footer class="app-footer">
+    文案工作台 v1.0 · 多模型对比融合
+    <br>
+    <a href="https://github.com" target="_blank" rel="noopener">GitHub</a>
+    <a href="#" onclick="showError('文档正在建设中，敬请期待');return false;">使用文档</a>
+</footer>
+
+<!-- BYOK配置面板 -->
+<div class="byok-overlay" id="byokOverlay" onclick="toggleByokPanel()"></div>
+<div class="byok-panel" id="byokPanel">
+    <button class="byok-close" onclick="toggleByokPanel()">✕</button>
+    <h3>🔑 模型供应商管理</h3>
+    <p style="font-size:12px;color:#888;margin-bottom:16px">
+        类似 CC Switch 的 Provider 管理。Key仅保存在浏览器本地，不会上传服务器。
+    </p>
+
+    <div id="configuredProviders" style="margin-bottom:20px"></div>
+
+    <h4 style="font-size:13px;margin-bottom:10px;color:#555">⚡ 快速添加</h4>
+    <div id="presetGrid" style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-bottom:16px"></div>
+
+    <button class="btn btn-outline btn-sm" onclick="showCustomProviderForm()" style="width:100%;margin-bottom:16px">
+        + 自定义供应商
+    </button>
+    <div id="customProviderForm" style="display:none;margin-bottom:16px;padding:14px;background:#f8fafc;border-radius:8px">
+        <div class="form-group">
+            <label>供应商名称</label>
+            <input type="text" id="customName" placeholder="例如：我的中转站">
+        </div>
+        <div class="form-group">
+            <label>API 地址 (Base URL)</label>
+            <input type="text" id="customBaseUrl" placeholder="https://api.example.com/v1">
+        </div>
+        <div class="form-group">
+            <label>模型名称</label>
+            <input type="text" id="customModel" placeholder="例如：gpt-4o">
+        </div>
+        <div class="form-group">
+            <label>API Key</label>
+            <input type="text" id="customApiKey" placeholder="sk-...">
+        </div>
+        <div style="display:flex;gap:8px">
+            <button class="btn btn-primary btn-sm" onclick="saveCustomProvider()" style="flex:1">保存</button>
+            <button class="btn btn-outline btn-sm" onclick="hideCustomProviderForm()" style="flex:1">取消</button>
+        </div>
+    </div>
+
+    <div style="display:flex;gap:8px;border-top:1px solid #e8ecf0;padding-top:16px">
+        <button class="btn btn-outline btn-sm" onclick="exportConfig()" style="flex:1">📤 导出配置</button>
+        <button class="btn btn-outline btn-sm" onclick="importConfig()" style="flex:1">📥 导入配置</button>
+    </div>
+    <input type="file" id="importFileInput" accept=".json" style="display:none" onchange="handleImportFile(this)">
+</div>
+
+<!-- 数据注入（从Jinja2模板传递到JS） -->
+<div id="appData" style="display:none"
+    data-models="{{ models | tojson | e }}"
+    data-local-models="{{ local_models | tojson | e }}"
+    data-modules="{{ modules | tojson | e }}"
+    data-scenes="{{ scenes | tojson | e }}"
+    data-provider-presets="{{ provider_presets | tojson | e }}"
+    data-default-model-ids="{{ default_model_ids | tojson | e }}"
+    data-default-modules="{{ default_modules | tojson | e }}"
+    data-edition-info="{{ edition_info | tojson | e }}"
+></div>
+
+<script src="/static/app.js"></script>
+
+</body>
+</html>
