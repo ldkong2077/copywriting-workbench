@@ -103,7 +103,7 @@ LICENSE_KEY=CW-XXXXXXXX-XXXX-XXXX-XXXXXXXX
 
 ```bash
 # 克隆项目
-git clone https://github.com/your-username/copywriting-workbench.git
+git clone https://github.com/ldkong2077/copywriting-workbench.git
 cd copywriting-workbench
 
 # 安装依赖
