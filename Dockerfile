@@ -15,32 +15,40 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PYTHONIOENCODING=utf-8 \
     FLASK_ENV=production \
-    GUNICORN_WORKERS=4
+    GUNICORN_WORKERS=4 \
+    APP_HOME=/app
 
-# 安装系统依赖
+# 安装系统依赖（开源版不需要 libpq-dev/gcc，无 psycopg2 依赖）
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     libgl1-mesa-glx \
     libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/*
 
+# 创建非 root 运行用户
+RUN groupadd --system copywriting \
+    && useradd --system --gid copywriting --home-dir /app --shell /usr/sbin/nologin copywriting
+
 # 创建应用目录
 WORKDIR /app
 
 # 复制依赖文件
-COPY requirements.txt .
+COPY requirements.txt requirements-lock.txt ./
 
 # 安装 Python 依赖
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir -r requirements-lock.txt
 
 # 复制应用代码
-COPY . .
+COPY --chown=copywriting:copywriting . .
 
 # 创建必要的目录
-RUN mkdir -p /app/uploads /app/results /app/logs
+RUN mkdir -p /app/uploads /app/results /app/logs /app/data
 
 # 设置目录权限
-RUN chmod -R 755 /app/uploads /app/results /app/logs
+RUN chown -R copywriting:copywriting /app/uploads /app/results /app/logs /app/data \
+    && chmod -R u+rwX,go-rwx /app/uploads /app/results /app/logs /app/data
+
+USER copywriting
 
 # 暴露端口
 EXPOSE 8080

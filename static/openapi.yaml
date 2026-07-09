@@ -1,0 +1,780 @@
+openapi: "3.0.3"
+info:
+  title: 文案工作台 API
+  description: |
+    多模型 AI 文案审核与生成系统。
+    支持生成模式、优化模式、审核模式，多模型并行交叉验证。
+  version: "2.0.0"
+  contact:
+    name: 文案工作台团队
+
+servers:
+  - url: http://localhost:8080
+    description: 本地开发服务器
+
+paths:
+  /:
+    get:
+      summary: 前端页面
+      description: 返回 Web 前端管理界面
+      tags:
+        - 系统
+      responses:
+        "200":
+          description: HTML 页面
+
+  /api/health:
+    get:
+      summary: 健康检查
+      description: 深度健康检查，包括数据库连接、许可证状态、磁盘空间
+      tags:
+        - 系统
+      responses:
+        "200":
+          description: 健康检查通过
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+        "503":
+          description: 健康检查未通过（数据库不可用）
+
+  /api/version:
+    get:
+      summary: 版本信息
+      description: 获取当前版本信息和功能矩阵
+      tags:
+        - 系统
+      responses:
+        "200":
+          description: 版本信息
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VersionResponse"
+
+  /api/models:
+    get:
+      summary: 模型列表
+      description: 获取所有可用模型
+      tags:
+        - 配置
+      responses:
+        "200":
+          description: 模型列表
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  models:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ModelInfo"
+
+  /api/models/free:
+    get:
+      summary: 免费模型列表
+      description: 获取免费模型列表（开源版可用）
+      tags:
+        - 配置
+      responses:
+        "200":
+          description: 免费模型列表
+
+  /api/models/recommended/{capability}:
+    get:
+      summary: 推荐模型
+      description: 根据能力推荐模型
+      tags:
+        - 配置
+      parameters:
+        - name: capability
+          in: path
+          required: true
+          schema:
+            type: string
+          description: 能力标识（如 generate, review, optimize）
+      responses:
+        "200":
+          description: 推荐模型列表
+
+  /api/modules:
+    get:
+      summary: 审核模块列表
+      description: 获取所有审核维度模块(9大维度)
+      tags:
+        - 配置
+      responses:
+        "200":
+          description: 审核模块列表
+
+  /api/scenes:
+    get:
+      summary: 场景模板列表
+      description: 获取所有文案场景模板(7大场景)
+      tags:
+        - 配置
+      responses:
+        "200":
+          description: 场景模板列表
+
+  /api/providers:
+    get:
+      summary: 供应商预设
+      description: 获取所有模型供应商预设配置
+      tags:
+        - 配置
+      responses:
+        "200":
+          description: 供应商列表
+
+  /api/test-connection:
+    post:
+      summary: 测试模型连接
+      description: 测试指定模型的 API 连接是否可用
+      tags:
+        - 配置
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - base_url
+              properties:
+                base_url:
+                  type: string
+                  description: API 地址
+                  example: "https://open.bigmodel.cn/api/paas/v4"
+                api_key:
+                  type: string
+                  description: API Key（本地模型可不填）
+                  example: "sk-xxx"
+                model:
+                  type: string
+                  description: 模型名称
+                  example: "glm-4-flash"
+      responses:
+        "200":
+          description: 连接测试结果
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
+                  model:
+                    type: string
+        "400":
+          description: 请求参数错误
+
+  /api/generate:
+    post:
+      summary: 文案生成
+      description: 多模型并行生成文案
+      tags:
+        - 业务
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenerateRequest"
+      responses:
+        "200":
+          description: 生成结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenerateResponse"
+        "400":
+          description: 请求参数错误
+        "402":
+          description: 配额不足（商业版）
+
+  /api/optimize:
+    post:
+      summary: 文案优化
+      description: 多模型并行优化已有草稿
+      tags:
+        - 业务
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OptimizeRequest"
+      responses:
+        "200":
+          description: 优化结果
+        "400":
+          description: 请求参数错误
+        "402":
+          description: 配额不足
+
+  /api/review:
+    post:
+      summary: 文案审核
+      description: 双模型独立审核后交叉比对
+      tags:
+        - 业务
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReviewRequest"
+      responses:
+        "200":
+          description: 审核报告
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReviewResponse"
+        "400":
+          description: 请求参数错误
+
+  /api/fusion:
+    post:
+      summary: 融合推荐（商业版）
+      description: 基于多版本文案进行智能融合推荐（商业版功能）
+      tags:
+        - 业务
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FusionRequest"
+      responses:
+        "200":
+          description: 融合结果
+        "402":
+          description: 商业版功能
+
+  /api/fusion/basic:
+    post:
+      summary: 基础融合
+      description: 基础融合推荐（开源版可用）
+      tags:
+        - 业务
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FusionRequest"
+      responses:
+        "200":
+          description: 融合结果
+
+  /api/compare:
+    post:
+      summary: 语义对比
+      description: 语义化文档比对分析
+      tags:
+        - 业务
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CompareRequest"
+      responses:
+        "200":
+          description: 对比分析结果
+        "402":
+          description: 商业版功能
+
+  /api/upload:
+    post:
+      summary: 文件上传
+      description: 上传文案文件（支持 txt/docx/pdf）
+      tags:
+        - 业务
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - file
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: 文件（txt/docx/pdf）
+      responses:
+        "200":
+          description: 上传成功，返回提取的文本内容
+        "400":
+          description: 文件格式不支持或内容为空
+
+  /api/download:
+    post:
+      summary: 下载报告
+      description: 下载审核报告（docx格式）
+      tags:
+        - 业务
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - result_id
+              properties:
+                result_id:
+                  type: string
+                  description: 结果文件ID
+      responses:
+        "200":
+          description: docx 文件下载
+          content:
+            application/vnd.openxmlformats-officedocument.wordprocessingml.document:
+              schema:
+                type: string
+                format: binary
+
+  /api/provider-presets:
+    get:
+      summary: 供应商预设
+      description: 获取预设的模型供应商信息
+      tags:
+        - 配置
+      responses:
+        "200":
+          description: 供应商预设列表
+
+  /api/auth/register:
+    post:
+      summary: 用户注册（商业版）
+      description: 注册新用户账号（商业版功能）
+      tags:
+        - 认证
+      security:
+        - LicenseKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterRequest"
+      responses:
+        "200":
+          description: 注册成功
+        "402":
+          description: 商业版功能
+      x-edition: commercial
+
+  /api/auth/login:
+    post:
+      summary: 用户登录（商业版）
+      description: 用户登录获取会话（商业版功能）
+      tags:
+        - 认证
+      security:
+        - LicenseKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: 登录成功
+        "401":
+          description: 用户名或密码错误
+        "402":
+          description: 商业版功能
+      x-edition: commercial
+
+  /api/auth/apikey:
+    post:
+      summary: 创建 API Key（商业版）
+      description: 为当前用户创建新的 API Key
+      tags:
+        - 认证
+      security:
+        - LicenseKey: []
+        - BearerAuth: []
+      responses:
+        "200":
+          description: 创建成功（返回原始 Key）
+        "402":
+          description: 商业版功能
+      x-edition: commercial
+
+    get:
+      summary: 获取 API Key 列表（商业版）
+      description: 获取当前用户的所有 API Key
+      tags:
+        - 认证
+      security:
+        - LicenseKey: []
+        - BearerAuth: []
+      responses:
+        "200":
+          description: API Key 列表（不包含完整 Key）
+        "402":
+          description: 商业版功能
+      x-edition: commercial
+
+  /api/auth/apikey/revoke:
+    post:
+      summary: 吊销 API Key（商业版）
+      description: 吊销指定的 API Key
+      tags:
+        - 认证
+      security:
+        - LicenseKey: []
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - key_prefix
+              properties:
+                key_prefix:
+                  type: string
+                  description: API Key 前缀
+      responses:
+        "200":
+          description: 吊销成功
+        "402":
+          description: 商业版功能
+      x-edition: commercial
+
+  /api/auth/usage:
+    get:
+      summary: 用量统计（商业版）
+      description: 获取用户用量统计信息
+      tags:
+        - 认证
+      security:
+        - LicenseKey: []
+        - BearerAuth: []
+      parameters:
+        - name: days
+          in: query
+          schema:
+            type: integer
+            default: 30
+          description: 统计天数
+      responses:
+        "200":
+          description: 用量统计
+        "402":
+          description: 商业版功能
+      x-edition: commercial
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      description: 登录后获得的会话 token
+    LicenseKey:
+      type: apiKey
+      in: header
+      name: X-License-Key
+      description: 商业版许可证密钥
+
+  schemas:
+    ModelInfo:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        provider:
+          type: string
+        is_free:
+          type: boolean
+        is_local:
+          type: boolean
+
+    GenerateRequest:
+      type: object
+      required:
+        - topic
+        - requirements
+      properties:
+        topic:
+          type: string
+          description: 文案主题
+        requirements:
+          type: string
+          description: 文案要求
+        scene_id:
+          type: string
+          description: 场景ID
+          example: "general"
+        word_count:
+          type: integer
+          description: 期望字数
+        must_include:
+          type: array
+          items:
+            type: string
+          description: 必须包含的内容
+        must_avoid:
+          type: array
+          items:
+            type: string
+          description: 必须避免的内容
+        style_sample:
+          type: string
+          description: 风格样例
+        model_ids:
+          type: array
+          items:
+            type: string
+          description: 使用模型ID列表
+
+    GenerateResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+        versions:
+          type: array
+          items:
+            type: object
+            properties:
+              model_id:
+                type: string
+              display_name:
+                type: string
+              content:
+                type: string
+              tags:
+                type: array
+                items:
+                  type: string
+
+    OptimizeRequest:
+      type: object
+      required:
+        - draft
+        - requirements
+      properties:
+        draft:
+          type: string
+          description: 草稿内容
+        requirements:
+          type: string
+          description: 优化要求
+        scene_id:
+          type: string
+        style_sample:
+          type: string
+        model_ids:
+          type: array
+          items:
+            type: string
+
+    ReviewRequest:
+      type: object
+      required:
+        - content
+      properties:
+        content:
+          type: string
+          description: 要审核的文案
+        model_ids:
+          type: array
+          items:
+            type: string
+          description: 审核模型ID（2个）
+        module_ids:
+          type: array
+          items:
+            type: string
+          description: 审核维度ID列表
+        scene_id:
+          type: string
+          description: 场景
+
+    ReviewResponse:
+      type: object
+      properties:
+        review1:
+          type: string
+        review2:
+          type: string
+        comparison:
+          type: string
+        optimized:
+          type: string
+        model1_name:
+          type: string
+        model2_name:
+          type: string
+        original:
+          type: string
+        modules_used:
+          type: array
+          items:
+            type: string
+        scene_used:
+          type: string
+
+    FusionRequest:
+      type: object
+      required:
+        - main_version
+        - versions
+      properties:
+        main_version:
+          type: string
+          description: 主版本文案
+        main_version_name:
+          type: string
+          description: 主版本名称
+        versions:
+          type: array
+          items:
+            type: object
+            properties:
+              name:
+                type: string
+              content:
+                type: string
+          description: 其他版本
+        fusion_instructions:
+          type: array
+          items:
+            type: string
+          description: 融合指令
+
+    CompareRequest:
+      type: object
+      required:
+        - version_a
+        - version_b
+      properties:
+        version_a:
+          type: string
+          description: 版本A文案
+        version_a_name:
+          type: string
+          description: 版本A名称
+        version_b:
+          type: string
+          description: 版本B文案
+        version_b_name:
+          type: string
+          description: 版本B名称
+
+    RegisterRequest:
+      type: object
+      required:
+        - username
+        - password
+      properties:
+        username:
+          type: string
+          minLength: 3
+          maxLength: 50
+        password:
+          type: string
+          minLength: 6
+        tier:
+          type: string
+          default: "free"
+
+    LoginRequest:
+      type: object
+      required:
+        - username
+        - password
+      properties:
+        username:
+          type: string
+        password:
+          type: string
+
+    HealthResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          enum:
+            - ok
+            - degraded
+        timestamp:
+          type: string
+          format: date-time
+        version:
+          type: string
+        checks:
+          type: object
+          properties:
+            database:
+              type: object
+              properties:
+                status:
+                  type: string
+                latency_ms:
+                  type: number
+            license:
+              type: object
+              properties:
+                status:
+                  type: string
+                edition:
+                  type: string
+                edition_name:
+                  type: string
+            disk:
+              type: object
+              properties:
+                status:
+                  type: string
+                warnings:
+                  type: array
+                  items:
+                    type: string
+            uptime:
+              type: string
+
+    VersionResponse:
+      type: object
+      properties:
+        edition:
+          type: string
+        edition_name:
+          type: string
+        expiry_date:
+          type: string
+          nullable: true
+        seats:
+          type: integer
+          nullable: true
+        features:
+          type: object
+        feature_matrix:
+          type: object
+
+tags:
+  - name: 系统
+    description: 系统级别接口
+  - name: 配置
+    description: 模型、模块、场景等配置查询
+  - name: 业务
+    description: 文案生成、优化、审核等核心业务
+  - name: 认证
+    description: 用户认证和 API Key 管理（商业版）

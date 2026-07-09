@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>文案工作台 - 多模型对比融合</title>
 <link rel="stylesheet" href="/static/style.css">
-<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.min.js"></script>
+<script src="/static/vendor/marked.min.js" integrity="sha384-948ahk4ZmxYVYOc+rxN1H2gM1EJ2Duhp7uHtZ4WSLkV4Vtx5MUqnV+l7u9B+jFv+" crossorigin="anonymous"></script>
+<script src="/static/vendor/purify.min.js" integrity="sha384-7FXQySTrDscwsLx1i8RIqZM/JHoUVstx4CuL2b7tziI4Glhp3/3dm/j3qUTheVXE" crossorigin="anonymous"></script>
 </head>
 <body>
 
@@ -16,6 +16,7 @@
         <div class="subtitle">多模型并行生成 · 并列对比 · 融合推荐 · 审核辅助</div>
     </div>
     <div class="header-actions">
+        <span id="accountEntry" class="account-entry"></span>
         <button class="dark-mode-toggle" onclick="toggleDarkMode()" id="darkModeBtn" title="切换暗黑模式">🌙 暗黑模式</button>
         <button class="btn-icon" onclick="toggleByokPanel()">🔑 配置Key</button>
     </div>
@@ -265,7 +266,7 @@
 
 <!-- 页脚 -->
 <footer class="app-footer">
-    文案工作台 v1.0 · 多模型对比融合
+    文案工作台 v1.1 · 多模型对比融合
     <br>
     <a href="https://github.com" target="_blank" rel="noopener">GitHub</a>
     <a href="#" onclick="showError('文档正在建设中，敬请期待');return false;">使用文档</a>
@@ -328,9 +329,12 @@
     data-default-model-ids="{{ default_model_ids | tojson | e }}"
     data-default-modules="{{ default_modules | tojson | e }}"
     data-edition-info="{{ edition_info | tojson | e }}"
+    data-features="{{ feature_matrix | tojson | e }}"
 ></div>
 
 <script src="/static/app.js"></script>
+<script src="/static/account.js"></script>
+<script src="/static/commercial.js"></script>
 
 </body>
 </html>

@@ -1,0 +1,77 @@
+# 归档文件（历史数据、测试敏感信息）
+archive/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg-info/
+*.egg
+.eggs/
+dist/
+build/
+
+# 虚拟环境
+venv/
+env/
+.venv/
+
+# 环境变量
+.env
+.env.local
+.env.production
+
+# 许可证文件（商业版敏感信息）
+.license
+
+# 数据库
+*.db
+*.sqlite
+*.sqlite3
+
+# 上传和结果
+uploads/*
+!uploads/.gitkeep
+results/*
+!results/.gitkeep
+data/
+
+# 日志
+logs/
+*.log
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Docker
+.docker/
+
+# 系统
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 测试缓存
+.pytest_cache/
+.coverage
+htmlcov/
+
+# 测试文件
+test_*.txt
+*.result.txt
+*_output.txt
+
+# 审核结果文件
+review_result_*.txt
+review_result_*.docx
+# 内部工具（不进入客户发行包）
+internal-tools/
+
+# 签名私钥（内部工具使用，不得分发）
+.keys/

@@ -434,3 +434,131 @@ body.dark-mode .scene-chip.checked {
     .mode-tabs { flex-wrap: wrap; }
     .mode-tab { font-size: 12px; padding: 8px 12px; }
 }
+/* ==========================================================================
+   v1.1 商业模块样式
+   ========================================================================== */
+
+/* 账户入口 */
+.account-entry { display: inline-flex; align-items: center; gap: 6px; }
+.account-badge {
+    background: rgba(255,255,255,0.2); color: white;
+    padding: 2px 10px; border-radius: 12px; font-size: 12px; white-space: nowrap;
+}
+.btn-account {
+    background: rgba(255,255,255,0.2); border: 1px solid rgba(255,255,255,0.3);
+    color: white; padding: 6px 14px; border-radius: 6px; cursor: pointer;
+    font-size: 13px; transition: background 0.2s; white-space: nowrap;
+}
+.btn-account:hover { background: rgba(255,255,255,0.3); }
+.btn-logout {
+    background: transparent; border: none; color: rgba(255,255,255,0.7);
+    cursor: pointer; font-size: 16px; padding: 4px 6px;
+}
+.btn-logout:hover { color: white; }
+.edition-tag {
+    display: inline-block; padding: 2px 10px; border-radius: 10px;
+    font-size: 11px; font-weight: 600;
+}
+.edition-tag.commercial { background: #e8f5e9; color: #2e7d32; }
+.edition-tag.community { background: #f3e5f5; color: #7b1fa2; }
+
+/* Modal overlay */
+.modal-overlay {
+    position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+    background: rgba(0,0,0,0.5); z-index: 3000;
+    display: flex; align-items: center; justify-content: center;
+    opacity: 0; transition: opacity 0.2s; pointer-events: none;
+}
+.modal-overlay.open { opacity: 1; pointer-events: auto; }
+.modal-box {
+    background: var(--bg-card); border-radius: 12px;
+    box-shadow: 0 8px 32px rgba(0,0,0,0.2);
+    max-width: 640px; width: 92%; max-height: 85vh;
+    display: flex; flex-direction: column;
+}
+.modal-header {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 16px 24px; border-bottom: 1px solid var(--border);
+}
+.modal-header h2 { margin: 0; font-size: 18px; }
+.modal-close {
+    background: none; border: none; font-size: 24px;
+    cursor: pointer; color: var(--text-muted); padding: 0 4px;
+}
+.modal-close:hover { color: var(--text-primary); }
+.modal-body { padding: 24px; overflow-y: auto; flex: 1; }
+.modal-body .form-group { margin-bottom: 14px; }
+.modal-body label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+.modal-body .form-input {
+    width: 100%; padding: 8px 12px; border: 1px solid var(--border);
+    border-radius: 6px; font-size: 14px; box-sizing: border-box;
+}
+.form-error { color: #d32f2f; font-size: 13px; margin-bottom: 10px; padding: 6px 10px; background: #ffebee; border-radius: 4px; }
+
+/* 账户中心 */
+.account-section { margin-bottom: 20px; }
+.account-section h3 {
+    font-size: 14px; font-weight: 600; margin-bottom: 10px;
+    padding-bottom: 6px; border-bottom: 1px solid var(--border);
+}
+.account-section p { font-size: 13px; margin: 4px 0; }
+.quota-bar {
+    height: 8px; background: #e0e0e0; border-radius: 4px; margin-top: 6px; overflow: hidden;
+}
+.quota-bar-fill {
+    height: 100%; background: linear-gradient(90deg, #4caf50, #8bc34a);
+    border-radius: 4px; transition: width 0.3s;
+}
+
+/* API Key 管理 */
+.apikey-list { max-height: 200px; overflow-y: auto; }
+.apikey-row {
+    display: flex; align-items: center; gap: 8px;
+    padding: 6px 8px; border-bottom: 1px solid var(--border); font-size: 13px;
+}
+.apikey-row code { background: #f5f5f5; padding: 2px 6px; border-radius: 3px; font-size: 12px; }
+.badge-active { color: #2e7d32; font-size: 11px; }
+.badge-inactive { color: #999; font-size: 11px; }
+.badge-commercial {
+    display: inline-block; font-size: 10px; background: #e8f5e9;
+    color: #2e7d32; padding: 1px 6px; border-radius: 8px; margin-left: 4px;
+    vertical-align: middle; font-weight: 600;
+}
+.btn-sm {
+    background: var(--bg-button); border: 1px solid var(--border);
+    padding: 4px 10px; border-radius: 4px; cursor: pointer; font-size: 12px;
+}
+.btn-sm:hover { background: var(--bg-hover); }
+
+/* 用量表格 */
+.usage-table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 8px; }
+.usage-table th {
+    background: #f5f5f5; padding: 6px 8px; text-align: left;
+    font-weight: 600; border-bottom: 2px solid #e0e0e0;
+}
+.usage-table td { padding: 5px 8px; border-bottom: 1px solid var(--border); }
+.muted { color: #999; font-size: 12px; }
+
+/* 文档比对 */
+.compare-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 16px; }
+.compare-col label { font-weight: 600; font-size: 13px; display: block; margin-bottom: 4px; }
+.compare-col .form-textarea {
+    width: 100%; min-height: 220px; padding: 10px; border: 1px solid var(--border);
+    border-radius: 6px; font-size: 14px; box-sizing: border-box; resize: vertical;
+    font-family: inherit; line-height: 1.6;
+}
+.compare-actions { display: flex; gap: 12px; align-items: center; margin-bottom: 16px; }
+.compare-actions .form-select {
+    padding: 8px 12px; border: 1px solid var(--border); border-radius: 6px;
+    font-size: 13px; min-width: 200px;
+}
+.compare-result {
+    background: var(--bg-card); border: 1px solid var(--border);
+    border-radius: 8px; padding: 16px; margin-top: 12px;
+}
+.compare-output { line-height: 1.8; white-space: pre-wrap; }
+
+@media (max-width: 768px) {
+    .compare-grid { grid-template-columns: 1fr; }
+    .modal-box { max-width: 98%; }
+}

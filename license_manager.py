@@ -1,22 +1,14 @@
 #!/usr/bin/env python3
 """
 文案工作台 - 许可证管理模块
-支持开源版(Community)和商业版(Commercial)功能区分
+开源版(Community)功能矩阵与商业版升级提示。
+开源仓库不包含商业许可证签发或验签逻辑；商业功能请使用商业版发行包。
 """
 
-import os
-import hashlib
-import hmac
-import json
 import logging
-from datetime import datetime, timedelta
-from pathlib import Path
 from enum import Enum
 
 logger = logging.getLogger(__name__)
-
-BASE_DIR = Path(__file__).parent
-LICENSE_FILE = BASE_DIR / ".license"
 
 # ============================================================================
 # 版本定义
@@ -123,127 +115,21 @@ FEATURE_MATRIX = {
     },
 }
 
-# ============================================================================
-# 许可证验证
-# ============================================================================
-
-_LICENSE_SECRET = "cw_license_v2_2024"
-
-# ⚠️ 安全声明：当前许可证机制仅用于功能分层演示和轻量约束。
-# _LICENSE_SECRET 为公开常量，不能作为真正的商业授权保护。
-# 商业版收费发布时，应将授权校验模块替换为服务端校验或闭源实现。
-
-
-def _generate_signature(payload_str, secret):
-    return hmac.new(
-        secret.encode("utf-8"),
-        payload_str.encode("utf-8"),
-        hashlib.sha256
-    ).hexdigest()
-
-
 def validate_license_key(license_key):
     """
-    验证商业版许可证密钥
-    格式: CW-XXXX-XXXX-XXXX-XXXX
-    返回: (bool, dict) - (是否有效, 许可证信息或错误信息)
+    开源版不处理商业许可证。
+    保留该函数是为了兼容旧测试和旧调用方，始终返回无商业授权。
     """
-    if not license_key or license_key == "CHANGE_ME":
-        return False, {"error": "未配置有效的许可证密钥"}
-
-    parts = license_key.split("-")
-    if len(parts) != 5 or parts[0] != "CW":
-        return False, {"error": "许可证密钥格式无效"}
-
-    # 验证签名
-    payload_part = "-".join(parts[1:4])
-    signature = parts[4]
-    expected = _generate_signature(payload_part, _LICENSE_SECRET)[:16].upper()
-
-    if signature != expected:
-        return False, {"error": "许可证密钥验证失败"}
-
-    # 解析有效期
-    try:
-        expiry_hex = parts[1]
-        expiry_ts = int(expiry_hex, 16)
-        expiry_date = datetime.fromtimestamp(expiry_ts)
-    except (ValueError, OverflowError):
-        return False, {"error": "许可证密钥格式无效"}
-
-    if datetime.now() > expiry_date:
-        return False, {"error": f"许可证已过期（有效期至 {expiry_date.strftime('%Y-%m-%d')}）"}
-
-    # 解析用户数
-    try:
-        seats = int(parts[2], 16)
-    except ValueError:
-        seats = 1
-
-    return True, {
-        "edition": "commercial",
-        "expiry_date": expiry_date.strftime("%Y-%m-%d"),
-        "seats": seats,
-        "licensee": f"Licensed-{parts[3]}",
-    }
-
-
-def generate_license_key(expiry_date, seats=1):
-    """
-    生成商业版许可证密钥（仅供内部管理使用）
-    Args:
-        expiry_date: datetime 过期日期
-        seats: 用户席位数
-    Returns:
-        许可证密钥字符串
-    """
-    expiry_hex = format(int(expiry_date.timestamp()), "x").upper()
-    seats_hex = format(seats, "x").upper()
-    user_hash = hashlib.md5(f"{expiry_hex}:{seats}".encode()).hexdigest()[:8].upper()
-
-    payload = f"{expiry_hex}-{seats_hex}-{user_hash}"
-    signature = _generate_signature(payload, _LICENSE_SECRET)[:16].upper()
-
-    return f"CW-{payload}-{signature}"
+    return False, {"error": "开源版不包含商业许可证验证逻辑，请使用商业版发行包"}
 
 
 def load_license():
     """
-    加载并验证许可证
-    优先从 LICENSE_KEY 环境变量读取，其次从 .license 文件读取
+    开源版始终以 Community 模式运行。
     Returns:
         dict: 包含 edition 和 features 的许可证状态
     """
-    license_key = os.environ.get("LICENSE_KEY", "").strip()
-
-    if not license_key:
-        if LICENSE_FILE.exists():
-            try:
-                data = json.loads(LICENSE_FILE.read_text(encoding="utf-8"))
-                license_key = data.get("license_key", "")
-            except (json.JSONDecodeError, IOError):
-                logger.warning("许可证文件读取失败，使用开源版")
-                return _community_license()
-
-    if not license_key:
-        return _community_license()
-
-    is_valid, info = validate_license_key(license_key)
-    if is_valid:
-        logger.info(f"商业版许可证已激活，有效期至 {info['expiry_date']}，席位: {info['seats']}")
-        return {
-            "edition": Edition.COMMERCIAL.value,
-            "valid": True,
-            "expiry_date": info["expiry_date"],
-            "seats": info["seats"],
-            "features": {
-                k: v["commercial"]
-                for k, v in FEATURE_MATRIX.items()
-            },
-        }
-    else:
-        logger.warning(f"许可证验证失败: {info.get('error', '未知错误')}，回退到开源版")
-        return _community_license()
+    return _community_license()
 
 
 def _community_license():
@@ -355,26 +241,12 @@ def get_current_edition_info():
 
 
 if __name__ == "__main__":
-    import sys
-
-    if len(sys.argv) > 1 and sys.argv[1] == "generate":
-        expiry = datetime.now() + timedelta(days=365)
-        key = generate_license_key(expiry, seats=5)
-        print(f"许可证密钥: {key}")
-        print(f"有效期至: {expiry.strftime('%Y-%m-%d')}")
-        print(f"席位数: 5")
-
-        is_valid, info = validate_license_key(key)
-        print(f"验证结果: {'有效' if is_valid else '无效'}")
-        if is_valid:
-            print(f"  信息: {info}")
-    else:
-        info = get_current_edition_info()
-        print(f"当前版本: {info['edition_name']}")
-        print(f"有效期: {info['expiry_date'] or '无限制'}")
-        print(f"席位数: {info['seats']}")
-        print("\n功能列表:")
-        for fid, enabled in info["features"].items():
-            desc = FEATURE_MATRIX.get(fid, {}).get("description", fid)
-            status = "✓" if enabled else "✗"
-            print(f"  [{status}] {fid}: {desc}")
+    info = get_current_edition_info()
+    print(f"当前版本: {info['edition_name']}")
+    print(f"有效期: {info['expiry_date'] or '无限制'}")
+    print(f"席位数: {info['seats']}")
+    print("\n功能列表:")
+    for fid, enabled in info["features"].items():
+        desc = FEATURE_MATRIX.get(fid, {}).get("description", fid)
+        status = "✓" if enabled else "✗"
+        print(f"  [{status}] {fid}: {desc}")

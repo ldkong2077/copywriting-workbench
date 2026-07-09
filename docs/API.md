@@ -1,6 +1,6 @@
 # 文案工作台 API 文档
 
-> 版本：1.0 | 最后更新：2026-05-22
+> 版本：1.1 | 最后更新：2026-05-26
 
 ---
 
@@ -19,12 +19,13 @@
 
 ### 认证方式
 
-系统支持两种认证方式：
+系统支持三种认证/鉴权方式：
 
 | 方式 | 说明 | 使用场景 |
 |------|------|----------|
 | **BYOK（自带密钥）** | 在请求体中通过 `custom_keys` 字段传入各供应商的 API Key | 生成/优化/审核/融合/比对等核心接口 |
-| **平台 API Key** | 通过 `X-API-Key` 或 `Authorization: Bearer <key>` 请求头传入 | 用户认证、用量统计等接口 |
+| **平台 API Key** | 通过 `X-API-Key` 或 `Authorization: Bearer <key>` 请求头传入 | API 编程调用、用户认证、用量统计等接口 |
+| **Flask Session** | 浏览器登录后自动管理 session cookie | 浏览器用户、账户中心操作 |
 
 ```http
 # BYOK 方式示例
@@ -39,8 +40,12 @@ Content-Type: application/json
 }
 
 # 平台 API Key 方式示例
-GET /api/auth/usage
+GET /api/account/usage
 X-API-Key: cw-xxxxxxxxxxxx
+
+# Authorization Bearer 格式
+GET /api/account/me
+Authorization: Bearer cw-xxxxxxxxxxxx
 ```
 
 ### 速率限制
@@ -338,9 +343,9 @@ POST /api/review
 
 ---
 
-## 5. 高级融合（商业版）
+## 5. 融合推荐
 
-将多个模型生成的版本进行智能融合，用户可手动指定融合指令精准控制融合方向。
+将多个模型生成的版本进行智能融合，根据用户指令取各版本精华。
 
 ```
 POST /api/fusion
@@ -403,77 +408,11 @@ POST /api/fusion
 | 400 | 主版本内容不能为空 |
 | 400 | 请至少指定一个融合指令 |
 | 400 | 请选择用于融合的模型 |
-| 402 | 高级融合为商业版功能，请升级许可证 |
 | 500 | 融合过程出错，详见服务器日志 |
 
 ---
 
-## 6. 基础融合（开源版可用）
-
-自动吸收所有版本的精华，生成一个融合版本。融合指令由系统自动生成，无需手动指定。
-
-```
-POST /api/fusion/basic
-```
-
-### 请求参数
-
-| 参数 | 类型 | 必填 | 说明 |
-|------|------|------|------|
-| `main_version_content` | string | 是 | 主版本文案内容 |
-| `main_version_name` | string | 否 | 主版本名称，默认"主版本"，最大100字符 |
-| `other_versions` | object[] | 是 | 其他版本列表，格式：`[{"name": "版本名", "content": "..."}]` |
-| `fusion_model_id` | string | 是 | 用于执行融合的模型ID |
-| `custom_keys` | object | 否 | BYOK 密钥 |
-
-> **与高级融合的区别：** 基础融合不需要 `fusion_instructions`，系统会自动为每个版本生成"吸收该版本所有优点"的指令，将所有版本的精华融合到主版本中。
-
-### 请求示例
-
-```json
-{
-  "main_version_content": "人工智能正在重塑各行各业。从医疗诊断到金融风控，AI的应用场景不断拓展……",
-  "main_version_name": "GLM-4版",
-  "other_versions": [
-    {
-      "name": "DeepSeek版",
-      "content": "当AI走进手术室，当算法开始读财报——2026年，人工智能不再是概念，而是你我身边的日常……"
-    },
-    {
-      "name": "Qwen版",
-      "content": "值得注意的是，各国对AI的监管框架正在加速成型。欧盟AI法案已进入实施阶段……"
-    }
-  ],
-  "fusion_model_id": "glm-4.7-flash",
-  "custom_keys": {
-    "zhipu": "sk-zhipu-xxx"
-  }
-}
-```
-
-### 响应示例
-
-```json
-{
-  "task_id": "20260522_104500",
-  "success": true,
-  "mode": "fusion_basic",
-  "fused_content": "当AI走进手术室，当算法开始读财报——2026年，人工智能不再是概念，而是你我身边的日常。\n\n从医疗诊断到金融风控，AI的应用场景不断拓展……\n\n值得注意的是，各国对AI的监管框架正在加速成型。欧盟AI法案已进入实施阶段……"
-}
-```
-
-### 错误码
-
-| 状态码 | 错误信息 |
-|--------|----------|
-| 400 | 主版本内容不能为空 |
-| 400 | 至少需要一个其他版本 |
-| 400 | 请选择用于融合的模型 |
-| 500 | 融合过程出错，详见服务器日志 |
-
----
-
-## 7. 文件上传
+## 6. 文件上传
 
 上传文档并提取文本内容，支持多种文件格式。
 
@@ -533,7 +472,7 @@ file=@document.docx
 
 ---
 
-## 8. 连接测试
+## 7. 连接测试
 
 测试模型 API 连接是否正常。
 
@@ -595,7 +534,7 @@ POST /api/test-connection
 
 ---
 
-## 9. 文档比对
+## 8. 文档比对
 
 对两个版本的文案进行语义化差异比对。
 
@@ -669,7 +608,7 @@ POST /api/compare
 
 ---
 
-## 10. 模型查询
+## 9. 模型查询
 
 ### 获取所有可用模型
 
@@ -798,7 +737,7 @@ GET /api/models/recommended/生成
 
 ---
 
-## 11. 场景与维度
+## 10. 场景与维度
 
 ### 获取审核维度
 
@@ -894,7 +833,9 @@ GET /api/scenes
 
 ---
 
-## 12. 用户认证
+## 11. 用户认证（v1.1）
+
+> ⚠️ **商业版功能**：用户管理需要有效的商业版许可证。无许可证时返回 HTTP 402。
 
 ### 用户注册
 
@@ -906,15 +847,15 @@ POST /api/auth/register
 
 | 参数 | 类型 | 必填 | 说明 |
 |------|------|------|------|
-| `username` | string | 是 | 用户名，最少3个字符，最大50字符 |
+| `username` | string | 是 | 用户名，最少2个字符，最大50字符 |
 | `password` | string | 是 | 密码，最少6个字符 |
 
 #### 请求示例
 
 ```json
 {
-  "username": "zhangsan",
-  "password": "mysecure123"
+  "username": "demo",
+  "password": "password123"
 }
 ```
 
@@ -924,10 +865,8 @@ POST /api/auth/register
 {
   "success": true,
   "user_id": 1,
-  "username": "zhangsan",
-  "tier": "free",
-  "api_key": "cw-a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6",
-  "message": "注册成功，请妥善保管您的API Key"
+  "api_key": "cw_a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7r8s9t0",
+  "message": "注册成功，请妥善保管 API Key，它只会显示一次"
 }
 ```
 
@@ -935,10 +874,10 @@ POST /api/auth/register
 
 | 状态码 | 错误信息 |
 |--------|----------|
-| 400 | 用户名和密码不能为空 |
-| 400 | 用户名至少3个字符 |
+| 402 | 用户管理功能需要商业版许可证 |
+| 400 | 用户名至少2个字符 |
 | 400 | 密码至少6个字符 |
-| 400 | 用户名已存在 |
+| 409 | 用户名已存在 |
 
 ### 用户登录
 
@@ -957,166 +896,237 @@ POST /api/auth/login
 
 ```json
 {
-  "username": "zhangsan",
-  "password": "mysecure123"
+  "username": "demo",
+  "password": "password123"
 }
 ```
 
 #### 响应示例
-
-```json
-{
-  "success": true,
-  "user_id": 1,
-  "username": "zhangsan",
-  "tier": "free",
-  "api_keys": [
-    {
-      "key_prefix": "cw-a1b2",
-      "provider": null,
-      "created_at": "2026-05-22T10:00:00"
-    }
-  ],
-  "quota": {
-    "tier": "free",
-    "quota_monthly": 100,
-    "quota_used": 12,
-    "quota_remaining": 88
-  }
-}
-```
-
-#### 错误码
-
-| 状态码 | 错误信息 |
-|--------|----------|
-| 400 | 用户名和密码不能为空 |
-| 401 | 用户名或密码错误 |
-
-### 创建 API Key
-
-```
-POST /api/auth/apikey
-```
-
-需要通过请求头提供有效的 API Key 进行身份验证。
-
-#### 请求头
-
-| 头部 | 说明 |
-|------|------|
-| `X-API-Key` | 有效的平台 API Key |
-| `Authorization` | `Bearer <api_key>` 格式 |
-
-#### 请求参数
-
-| 参数 | 类型 | 必填 | 说明 |
-|------|------|------|------|
-| `provider` | string | 否 | 供应商标识 |
-
-#### 请求示例
-
-```http
-POST /api/auth/apikey
-X-API-Key: cw-a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6
-Content-Type: application/json
-
-{
-  "provider": "zhipu"
-}
-```
-
-#### 响应示例
-
-```json
-{
-  "success": true,
-  "api_key": "cw-x9y8z7w6v5u4t3s2r1q0p9o8n7m6l5k4",
-  "message": "API Key创建成功，请妥善保管"
-}
-```
-
-#### 错误码
-
-| 状态码 | 错误信息 |
-|--------|----------|
-| 400 | 请求数据为空 |
-| 401 | 未提供API Key |
-| 401 | 无效的API Key |
-
----
-
-## 13. 用量统计
-
-查询当前用户的配额和使用情况。
-
-```
-GET /api/auth/usage
-```
-
-### 请求头
-
-| 头部 | 说明 |
-|------|------|
-| `X-API-Key` | 有效的平台 API Key |
-| `Authorization` | `Bearer <api_key>` 格式 |
-
-### 查询参数
-
-| 参数 | 类型 | 必填 | 说明 |
-|------|------|------|------|
-| `days` | integer | 否 | 统计天数，默认 30 |
-
-### 请求示例
-
-```http
-GET /api/auth/usage?days=7
-X-API-Key: cw-a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6
-```
-
-### 响应示例
 
 ```json
 {
   "success": true,
   "user": {
     "id": 1,
-    "username": "zhangsan",
-    "tier": "free",
-    "quota_monthly": 100,
-    "quota_used": 12
+    "username": "demo",
+    "tier": "standard",
+    "quota_monthly": 100000,
+    "quota_used": 1200
   },
-  "usage": {
-    "total_calls": 12,
-    "by_mode": {
-      "generate": 5,
-      "optimize": 3,
-      "review": 4
-    },
-    "by_day": [
-      {
-        "date": "2026-05-22",
-        "calls": 3
-      },
-      {
-        "date": "2026-05-21",
-        "calls": 5
-      }
-    ]
+  "api_key": "cw_x1y2z3..."
+}
+```
+
+#### 错误码
+
+| 状态码 | 错误信息 |
+|--------|----------|
+| 402 | 用户管理功能需要商业版许可证 |
+| 400 | 用户名和密码不能为空 |
+| 401 | 用户名或密码错误 |
+
+### 用户登出
+
+```
+POST /api/auth/logout
+```
+
+清除当前 session。无需请求体。
+
+#### 响应示例
+
+```json
+{
+  "success": true,
+  "message": "已登出"
+}
+```
+
+---
+
+## 12. 账户中心 API（v1.1）
+
+> 需要有效的商业版许可证。支持 Session（浏览器）和 API Key（编程调用）两种认证方式。
+
+### 获取账户信息
+
+```
+GET /api/account/me
+```
+
+#### 请求头
+
+| 头部 | 说明 |
+|------|------|
+| `X-API-Key` | 有效的平台 API Key（编程调用） |
+| `Authorization` | `Bearer <api_key>` 格式（编程调用） |
+
+#### 响应示例
+
+```json
+{
+  "success": true,
+  "user": {
+    "id": 1,
+    "username": "demo",
+    "tier": "standard",
+    "quota_monthly": 100000,
+    "quota_used": 1200,
+    "quota_remaining": 98800
   }
 }
 ```
 
-### 错误码
+### 列出 API Key
 
-| 状态码 | 错误信息 |
-|--------|----------|
-| 401 | 未提供API Key |
-| 401 | 无效的API Key |
+```
+GET /api/account/api-keys
+```
+
+返回用户的所有 API Key（仅前缀，不返回完整 Key）。
+
+#### 响应示例
+
+```json
+{
+  "success": true,
+  "api_keys": [
+    {
+      "key_prefix": "cw_a1b2c3d4",
+      "name": "web",
+      "is_active": 1,
+      "created_at": "2026-05-26 10:00:00",
+      "last_used_at": null
+    }
+  ]
+}
+```
+
+### 创建 API Key
+
+```
+POST /api/account/api-keys
+```
+
+#### 请求参数
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `provider` | string | 否 | 用途标识（如 "web", "cli", "自定义"），默认 "自定义" |
+
+#### 响应示例
+
+```json
+{
+  "success": true,
+  "api_key": "cw_x1y2z3...",
+  "message": "API Key 创建成功，请妥善保管，它只会显示一次"
+}
+```
+
+### 吊销 API Key
+
+```
+POST /api/account/api-keys/revoke
+```
+
+#### 请求参数
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `key_prefix` | string | 是 | 要吊销的 API Key 前缀（前12字符） |
+
+#### 响应示例
+
+```json
+{
+  "success": true,
+  "message": "API Key 已吊销"
+}
+```
 
 ---
 
-## 14. 下载结果
+## 13. 用量统计 API（v1.1）
+
+> 需要有效的商业版许可证。
+
+### 获取用量概览
+
+```
+GET /api/account/usage?days=30
+```
+
+#### 查询参数
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `days` | integer | 否 | 统计天数，默认 30 |
+
+#### 响应示例
+
+```json
+{
+  "success": true,
+  "usage": {
+    "total_calls": 42,
+    "total_input_chars": 15000,
+    "total_output_chars": 35000,
+    "by_operation": {
+      "generate": 15,
+      "optimize": 10,
+      "review": 12,
+      "fusion": 3,
+      "compare": 2
+    },
+    "quota_remaining": 98800
+  }
+}
+```
+
+### 获取最近调用记录
+
+```
+GET /api/account/usage/recent?limit=20
+```
+
+#### 查询参数
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `limit` | integer | 否 | 返回记录数，默认 20 |
+
+#### 响应示例
+
+```json
+{
+  "success": true,
+  "calls": [
+    {
+      "id": 1,
+      "operation": "generate",
+      "model_used": "glm-4.7-flash,deepseek-chat",
+      "model_count": 3,
+      "input_chars": 350,
+      "output_chars": 1200,
+      "quota_cost": 1550,
+      "duration_ms": 8500,
+      "status": "success",
+      "created_at": "2026-05-26 10:30:00"
+    }
+  ]
+}
+```
+
+---
+
+## 14. 用户认证（旧版 - 已废弃）
+
+> ⚠️ **以下接口已废弃**，由 v1.1 账户中心 API 替代。
+> 旧接口：`/api/auth/apikey`, `/api/auth/apikey/revoke`, `/api/auth/usage`
+> 新接口：`/api/account/api-keys`, `/api/account/api-keys/revoke`, `/api/account/usage`
+
+---
 
 下载审核结果报告，支持 Word 和纯文本格式。
 
@@ -1205,7 +1215,8 @@ GET /api/health
 |--------|------|------|
 | 200 | 成功 | 请求处理成功 |
 | 400 | 请求错误 | 参数缺失、格式错误、验证失败 |
-| 401 | 未授权 | API Key 缺失或无效 |
+| 401 | 未授权 | API Key 缺失或无效（商业版需要认证） |
+| 402 | 许可证/配额错误 | 许可证无效、过期、配额不足、商业功能不可用 |
 | 403 | 禁止访问 | 离线模式下使用云端模型 |
 | 404 | 未找到 | 资源不存在 |
 | 429 | 请求过多 | 超出速率限制 |

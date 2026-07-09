@@ -1,4 +1,4 @@
-# 文案工作台 - 商用部署文档
+# 文案工作台 - 开源社区版部署文档
 
 ## 目录
 
@@ -7,10 +7,10 @@
 - [3. 部署模式](#3-部署模式)
 - [4. 安装步骤](#4-安装步骤)
 - [5. 配置说明](#5-配置说明)
-- [6. 离线模式配置](#6-离线模式配置)
-- [7. 故障排除](#7-故障排除)
-- [8. 安全建议](#8-安全建议)
-- [9. 升级与维护](#9-升级与维护)
+- [6. 故障排除](#6-故障排除)
+- [7. 安全建议](#7-安全建议)
+- [8. 升级与维护](#8-升级与维护)
+- [9. 新版本升级指南](#9-新版本升级指南)
 
 ---
 
@@ -172,9 +172,6 @@ FLASK_SECRET_KEY=your-super-secret-key-at-least-32-chars
 ZHIPU_API_KEY=your-zhipu-api-key
 OPENROUTER_API_KEY=your-openrouter-api-key
 
-# 离线模式（数据敏感场景设为 true）
-ONLY_LOCAL_MODE=false
-
 # Ollama 配置（本地模型模式）
 OLLAMA_BASE_URL=http://ollama:11434/v1
 OLLAMA_DEFAULT_MODEL=qwen2.5:72b
@@ -183,8 +180,17 @@ OLLAMA_DEFAULT_MODEL=qwen2.5:72b
 #### 步骤4：启动服务
 
 ```bash
-# 构建并启动所有服务
+# 云端模式：只启动主服务
 docker compose up -d
+
+# 本地模型模式：同时启动 Ollama
+docker compose --profile local up -d
+
+# 生产限流 Redis 模式：同时启动 Redis，并在 .env 中设置 RATE_LIMIT_STORAGE_URI=redis://redis:6379
+docker compose --profile redis up -d
+
+# 本地模型 + Redis
+docker compose --profile local --profile redis up -d
 
 # 查看服务状态
 docker compose ps
@@ -201,6 +207,9 @@ curl http://localhost:8080/api/health
 
 # 应该返回类似：
 # {"status":"ok","free_models":[...],"local_models":[...],"all_models":[...]}
+
+# 运行部署验收脚本（无需额外依赖）
+python scripts/acceptance_check.py --base-url http://localhost:8080
 ```
 
 ### 4.2 方式二：裸机部署
@@ -258,9 +267,13 @@ gunicorn --bind 0.0.0.0:8080 --workers 4 --threads 2 --timeout 300 app:app
 | `ZHIPU_API_KEY` | 否 | - | 智谱AI API Key |
 | `OPENROUTER_API_KEY` | 否 | - | OpenRouter API Key |
 | `DASHSCOPE_API_KEY` | 否 | - | 阿里通义API Key |
-| `ONLY_LOCAL_MODE` | 否 | false | true=强制使用本地模型 |
+| `DEEPSEEK_API_KEY` | 否 | - | DeepSeek 官方 API Key |
+| `NVIDIA_API_KEY` | 否 | - | NVIDIA NIM API Key |
 | `OLLAMA_BASE_URL` | 否 | http://localhost:11434/v1 | Ollama服务地址 |
 | `OLLAMA_DEFAULT_MODEL` | 否 | qwen2.5:72b | 默认本地模型 |
+| `DATABASE_URL` | 否 | sqlite:///copywriting.db | SQLite 数据库路径；Docker 默认 `sqlite:////app/data/copywriting.db` |
+| `CORS_ORIGINS` | 否 | 空 | 允许跨域来源，逗号分隔；空表示仅同源 |
+| `RATE_LIMIT_STORAGE_URI` | 否 | memory:// | 限流存储；多实例生产建议 `redis://redis:6379` |
 
 ### 5.2 速率限制
 
@@ -269,85 +282,39 @@ gunicorn --bind 0.0.0.0:8080 --workers 4 --threads 2 --timeout 300 app:app
 - 全局限制：200次/天，50次/小时
 - 审核接口：10次/分钟
 
-如需调整，请修改 `app.py` 中的 Limiter 配置。
+单实例部署可使用默认 `memory://`。多实例、生产集群或需要跨进程共享限流状态时，建议启用 Redis：
+
+```bash
+# .env
+RATE_LIMIT_STORAGE_URI=redis://redis:6379
+
+# 启动
+docker compose --profile redis up -d
+```
 
 ### 5.3 数据库
 
 默认使用 SQLite 数据库，文件位于 `data/copywriting.db`。
 
-如需使用 MySQL/PostgreSQL，请修改 `db.py` 中的连接逻辑。
+Docker Compose 默认使用：
+
+```bash
+DATABASE_URL=sqlite:////app/data/copywriting.db
+```
+
+裸机部署可使用项目目录默认数据库，也可以显式指定：
+
+```bash
+DATABASE_URL=sqlite:////opt/copywriting/data/copywriting.db
+```
+
+当前商用版已提供 SQLite 生产路径和旧库兼容迁移能力；PostgreSQL 适配仍建议作为独立企业部署项进行验收。
 
 ---
 
-## 6. 离线模式配置
+## 6. 故障排除
 
-### 6.1 启用纯离线模式
-
-在 `.env` 文件中设置：
-
-```bash
-ONLY_LOCAL_MODE=true
-```
-
-这将强制系统使用本地Ollama模型，完全不调用任何云端API。
-
-### 6.2 配置 Ollama
-
-#### 安装 Ollama
-
-```bash
-# Linux/macOS
-curl -fsSL https://ollama.com/install.sh | sh
-
-# Windows: 从 https://ollama.com/download 下载安装
-```
-
-#### 下载模型
-
-```bash
-# 下载中文模型（推荐）
-ollama pull qwen2.5:72b
-
-# 查看可用模型
-ollama list
-```
-
-#### 验证连接
-
-```bash
-# 测试 Ollama 服务
-curl http://localhost:11434/api/tags
-
-# 应该返回模型列表
-```
-
-### 6.3 Docker Compose 配置
-
-编辑 `docker-compose.yml`：
-
-```yaml
-services:
-  ollama:
-    image: ollama/ollama:latest
-    ports:
-      - "11434:11434"
-    volumes:
-      - ollama-data:/root/.ollama
-    # 启用 GPU 支持（如有）
-    # deploy:
-    #   resources:
-    #     reservations:
-    #       devices:
-    #         - driver: nvidia
-    #           count: all
-    #           capabilities: [gpu]
-```
-
----
-
-## 7. 故障排除
-
-### 7.1 常见问题
+### 6.1 常见问题
 
 #### Q1: Docker 容器启动失败
 
@@ -413,7 +380,7 @@ rm -f data/copywriting.db-journal
 docker compose up -d
 ```
 
-### 7.2 日志位置
+### 6.2 日志位置
 
 | 日志类型 | 位置 |
 |----------|------|
@@ -421,7 +388,7 @@ docker compose up -d
 | 审计日志 | 数据库 `audit_logs` 表 |
 | 访问日志 | Gunicorn stdout |
 
-### 7.3 健康检查
+### 6.3 健康检查
 
 ```bash
 # 端点健康检查
@@ -435,17 +402,21 @@ curl -X POST http://localhost:8080/api/test-connection \
 
 ---
 
-## 8. 安全建议
+## 7. 安全建议
 
-### 8.1 生产环境检查清单
+### 7.1 生产环境检查清单
 
 - [ ] 修改默认的 `FLASK_SECRET_KEY`
+- [ ] 配置必要的云端 API Keys（ZHIPU / OPENROUTER / DASHSCOPE / DEEPSEEK / NVIDIA 等）
 - [ ] 启用 HTTPS（通过 Nginx 反向代理）
 - [ ] 配置防火墙，仅允许必要端口访问
+- [ ] 配置 `CORS_ORIGINS`，避免生产环境开放任意跨域
+- [ ] 多实例部署时启用 Redis 限流
 - [ ] 定期备份数据库
 - [ ] 监控日志，排查异常访问
+- [ ] 执行 `python scripts/acceptance_check.py --base-url <url>` 部署验收
 
-### 8.2 防火墙配置
+### 7.2 防火墙配置
 
 ```bash
 # 仅允许特定IP访问
@@ -453,7 +424,7 @@ iptables -A INPUT -p tcp -s 192.168.1.0/24 --dport 8080 -j ACCEPT
 iptables -A INPUT -p tcp --dport 8080 -j DROP
 ```
 
-### 8.3 HTTPS 配置（Nginx 反向代理）
+### 7.3 HTTPS 配置（Nginx 反向代理）
 
 ```nginx
 server {
@@ -474,9 +445,9 @@ server {
 
 ---
 
-## 9. 升级与维护
+## 8. 升级与维护
 
-### 9.1 版本升级
+### 8.1 版本升级
 
 ```bash
 # 拉取最新代码
@@ -489,7 +460,7 @@ docker compose build
 docker compose up -d
 ```
 
-### 9.2 数据备份
+### 8.2 数据备份
 
 ```bash
 # 备份数据库
@@ -499,7 +470,7 @@ cp data/copywriting.db data/backup_$(date +%Y%m%d).db
 tar -czf uploads_backup_$(date +%Y%m%d).tar.gz uploads/
 ```
 
-### 9.3 日志管理
+### 8.3 日志管理
 
 ```bash
 # 查看最近100行日志
@@ -536,8 +507,7 @@ docker compose logs --tail=100
 | `/api/optimize` | POST | 多模型并行优化 |
 | `/api/review` | POST | 双模型交叉审核 |
 | `/api/compare` | POST | 语义化文档比对 |
-| `/api/fusion/basic` | POST | 基础融合（开源版） |
-| `/api/fusion` | POST | 高级融合（商业版） |
+| `/api/fusion` | POST | 融合推荐 |
 | `/api/upload` | POST | 文件上传 |
 
 ### A.3 系统接口
@@ -558,5 +528,33 @@ docker compose logs --tail=100
 
 ---
 
-*文档版本：1.0*
-*最后更新：2026-05-22*
+*文档版本：1.1 (v1.1 商业闭环版)*
+*最后更新：2026-05-26*
+---
+
+## 9. 新版本升级指南
+
+### 9.1 从 v1.0 升级到 v1.1
+
+v1.1 引入了以下结构和数据库变更：
+
+```bash
+# 1. 更新代码
+git pull origin main
+
+# 2. 数据库自动迁移
+# v1.1 自动运行 init_db()，会创建缺少的表和索引
+
+# 3. 重启服务
+docker compose up -d --build
+```
+
+### 数据库变更
+
+v1.1 新增了以下数据库变更：
+
+1. `usage_logs` 表新增字段：`api_key_prefix`, `model_count`, `quota_cost`
+2. `usage_logs.user_id` 改为 `NOT NULL`
+3. 新增索引：`idx_usage_user_created`、`idx_usage_operation`、`idx_audit_user_created`
+
+这些变更在 `init_db()` 中自动处理（SQLite 使用 `CREATE TABLE IF NOT EXISTS`）。

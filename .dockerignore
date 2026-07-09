@@ -1,0 +1,41 @@
+# Sensitive runtime files
+.env
+.env.*
+.license
+.keys/
+license_private_key.pem
+*.pem
+!license_public_key.pem
+
+# Runtime data
+*.db
+*.sqlite
+*.sqlite3
+data/
+uploads/
+results/
+logs/
+archive/
+
+# Development and test artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+venv/
+env/
+.venv/
+.venv-*/
+tests/__pycache__/
+
+# Internal-only tooling
+internal-tools/
+
+# VCS / editor / OS
+.git/
+.gitignore
+.DS_Store
+.vscode/
+.idea/
+

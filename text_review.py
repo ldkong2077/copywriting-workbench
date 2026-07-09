@@ -12,6 +12,7 @@ import sys
 import os
 import logging
 import time
+import threading
 from datetime import datetime
 from io import BytesIO
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -44,6 +45,19 @@ from prompts import (
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger(__name__)
+
+# 线程局部 requests.Session 单例，复用 TCP 连接 / TLS 会话
+_thread_local = threading.local()
+
+
+def _get_session() -> requests.Session:
+    """获取当前线程的 requests.Session 单例（线程安全，连接复用）"""
+    session = getattr(_thread_local, "session", None)
+    if session is None:
+        session = requests.Session()
+        session.trust_env = False  # 防止代理劫持
+        _thread_local.session = session
+    return session
 
 
 def clean_surrogates(text):
@@ -92,9 +106,8 @@ def call_llm(config, messages, temperature=0.7, timeout=None):
     }
 
     last_error = None
-    # 复用Session提升性能
-    session = requests.Session()
-    session.trust_env = False
+    # 复用线程局部 Session，提升 TCP 连接 / TLS 会话复用率
+    session = _get_session()
 
     for attempt in range(MAX_RETRIES):
         try:

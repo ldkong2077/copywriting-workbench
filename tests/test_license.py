@@ -15,7 +15,6 @@ from license_manager import (
     Edition,
     FEATURE_MATRIX,
     validate_license_key,
-    generate_license_key,
     load_license,
     check_feature,
     get_current_edition_info,
@@ -104,23 +103,16 @@ class TestLicenseValidation(unittest.TestCase):
         self.assertFalse(is_valid)
 
     def test_generate_and_validate(self):
-        """生成许可证密钥并验证"""
-        expiry = datetime.now() + timedelta(days=365)
-        key = generate_license_key(expiry, seats=5)
-        self.assertTrue(key.startswith("CW-"))
-
-        is_valid, info = validate_license_key(key)
-        self.assertTrue(is_valid)
-        self.assertEqual(info["edition"], "commercial")
-        self.assertEqual(info["seats"], 5)
+        """开源版不支持许可证生成与验证（始终返回无商业授权）"""
+        # 开源版 license_manager 无 generate_license_key，validate 始终返回 False
+        is_valid, info = validate_license_key("CW-TEST-KEY-1234-5678")
+        self.assertFalse(is_valid)
+        self.assertIn("error", info)
 
     def test_expired_license_rejected(self):
-        """过期许可证应被拒绝"""
-        expiry = datetime.now() - timedelta(days=1)
-        key = generate_license_key(expiry)
-        is_valid, info = validate_license_key(key)
+        """开源版所有许可证均被拒绝"""
+        is_valid, info = validate_license_key("CW-EXPIRED-0000-0000")
         self.assertFalse(is_valid)
-        self.assertIn("已过期", info.get("error", ""))
 
 
 class TestCommunityLicense(unittest.TestCase):

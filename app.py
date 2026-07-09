@@ -18,6 +18,7 @@ load_dotenv()
 from flask import Flask, render_template, request, jsonify, send_file, g
 from werkzeug.utils import secure_filename
 
+import db as db_module
 from text_review import (
     run_full_pipeline, extract_text_from_docx,
     build_result_docx, parallel_generate, parallel_optimize,
@@ -43,13 +44,20 @@ from license_manager import (
     check_feature, get_current_edition_info,
     get_feature_matrix_for_display, load_license,
 )
-
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(message)s",
-    encoding='utf-8'
+from middleware.auth import (
+    init_auth_hook, require_quota, record_usage, sanitize_input,
 )
+from middleware.ratelimit import init_limiter, rate_limit
+
+# N4: 结构化日志配置（支持 JSON 格式、文件轮转）
+from logging_config import setup_logging
+setup_logging()
 logger = logging.getLogger(__name__)
+
+# ============================================================================
+# 开源版：不集成商业模块
+# ============================================================================
+
 
 BASE_DIR = Path(__file__).parent
 UPLOAD_FOLDER = BASE_DIR / "uploads"
@@ -70,8 +78,94 @@ if not _secret or _secret == "text-review-secret-key-change-me" or len(_secret) 
     logger.warning("[安全] FLASK_SECRET_KEY 为默认值或过短，已随机生成。请在生产环境中设置安全的密钥。")
 app.secret_key = _secret
 
+# S4: 会话过期配置（防止会话永不过期）
+from datetime import timedelta
+app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(hours=24)
+app.config["SESSION_REFRESH_EACH_REQUEST"] = True
+
 app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024
 app.config["UPLOAD_FOLDER"] = str(UPLOAD_FOLDER)
+
+try:
+    init_db()
+except Exception:
+    logger.exception("[启动自检] 数据库初始化失败")
+    raise
+
+init_auth_hook(app)
+
+
+# ============================================================================
+# S6: 启动时关键环境变量校验
+# ============================================================================
+def _validate_production_config():
+    """生产环境启动前校验关键配置，缺失则拒绝启动"""
+    is_production = os.environ.get("FLASK_ENV", "").lower() == "production"
+    errors = []
+
+    if is_production:
+        # SECRET_KEY 不能为默认值
+        secret = os.environ.get("FLASK_SECRET_KEY", "")
+        if not secret or secret == "text-review-secret-key-change-me" or len(secret) < 32:
+            errors.append("FLASK_SECRET_KEY 未设置或过短（需≥32字符），生产环境必须配置")
+
+        # 检查 ONLY_LOCAL_MODE 时 OLLAMA_BASE_URL 可达性提示
+        if os.environ.get("ONLY_LOCAL_MODE", "false").lower() == "true":
+            ollama_url = os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434/v1")
+            logger.info(f"[启动校验] ONLY_LOCAL_MODE 已启用，Ollama 地址: {ollama_url}")
+
+    if errors:
+        for err in errors:
+            logger.error(f"[启动校验] {err}")
+        raise SystemExit(f"生产环境配置校验失败: {len(errors)} 项错误，请修复后重启")
+
+    logger.info("[启动校验] 关键配置校验通过")
+
+_validate_production_config()
+
+
+# ============================================================================
+# 安全响应头（全局注入 CSP 等）
+# ============================================================================
+
+
+# ============================================================================
+# CORS 配置
+# ============================================================================
+
+# 允许跨域访问的来源，逗号分隔。留空为仅同源，* 为允许所有。
+# 示例: https://admin.example.com,https://app.example.com
+_CORS_ORIGINS = os.environ.get("CORS_ORIGINS", "").strip()
+
+
+def _is_cors_origin_allowed(origin):
+    if not origin:
+        return False
+    if _CORS_ORIGINS == "*":
+        return True
+    allowed = [o.strip() for o in _CORS_ORIGINS.split(",") if o.strip()]
+    return origin in allowed
+
+
+@app.after_request
+def add_security_headers(response):
+    """CORS + CSP + 安全头（由 CORS_ORIGINS 环境变量控制跨域）"""
+    origin = request.headers.get("Origin", "")
+    if _is_cors_origin_allowed(origin):
+        response.headers["Access-Control-Allow-Origin"] = origin
+        response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, DELETE, OPTIONS"
+        response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization, X-API-Key"
+        response.headers["Access-Control-Max-Age"] = "86400"
+    return response
+
+
+@app.before_request
+def handle_preflight():
+    """S1: 处理 CORS 预检请求（OPTIONS 方法），直接返回 204"""
+    if request.method == "OPTIONS" and _is_cors_origin_allowed(request.headers.get("Origin", "")):
+        response = jsonify({})
+        response.status_code = 204
+        return response
 
 
 # ============================================================================
@@ -125,6 +219,7 @@ def before_request():
                         return jsonify({"error": f"离线模式已启用，不允许使用云端模型: {mid}"}), 403
 
 
+
 @app.after_request
 def after_request(response):
     """记录响应状态并添加安全响应头"""
@@ -133,16 +228,23 @@ def after_request(response):
         response.headers["X-Response-Time-ms"] = f"{duration:.0f}"
         logger.info(f"[{g.request_id}] {request.method} {request.path} - {response.status_code} ({duration:.0f}ms)")
 
-    # 安全响应头
+    # 安全响应头（CSP 已移除 CDN 和 unsafe-eval，改用本地 vendor/）
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
-    response.headers["X-XSS-Protection"] = "1; mode=block"
+    response.headers["X-XSS-Protection"] = "0"
+    # CSP: 移除 'unsafe-eval'（前端无 eval/new Function 调用）
+    # 保留 'unsafe-inline' 因 HTML 中有 onclick 内联事件处理器
     response.headers["Content-Security-Policy"] = (
-        "default-src 'self'; "
-        "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
-        "style-src 'self' 'unsafe-inline'; "
-        "img-src 'self' data:; "
-        "connect-src 'self'"
+        "default-src 'self';"
+        "script-src 'self' 'unsafe-inline';"
+        "style-src 'self' 'unsafe-inline';"
+        "img-src 'self' data: blob:;"
+        "font-src 'self';"
+        "connect-src 'self' https://api.openai.com https://openrouter.ai https://api.zhipu.ai;"
+        "form-action 'self';"
+        "frame-ancestors 'none';"
+        "base-uri 'self';"
+        "object-src 'none'"
     )
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
@@ -170,52 +272,71 @@ def internal_error(error):
 # ============================================================================
 # 速率限制（可选，生产环境建议启用）
 # ============================================================================
-try:
-    from flask_limiter import Limiter
-    from flask_limiter.util import get_remote_address
-
-    limiter = Limiter(
-        app=app,
-        key_func=get_remote_address,
-        default_limits=["200 per day", "50 per hour"],
-        storage_uri="memory://",  # 生产环境应使用 Redis
-    )
-    logger.info("[限流] Flask-Limiter 已启用")
-
-except ImportError:
-    logger.warning("[限流] flask-limiter 未安装，速率限制功能不可用。运行: pip install flask-limiter")
-    limiter = None
+init_limiter(app)
 
 
-def rate_limit(limit_string):
-    """条件限流装饰器：商业版且limiter可用时生效，否则为空操作"""
-    def decorator(f):
-        if limiter and check_feature("rate_limiting"):
-            return limiter.limit(limit_string)(f)
-        return f
-    return decorator
+
+
+# ============================================================================
+# 文件上传安全（MIME 校验 + 魔数检测）
+# ============================================================================
+
+# MIME 类型白名单
+MIME_TYPE_MAP = {
+    "txt": {"text/plain"},
+    "docx": {"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+             "application/zip"},  # docx 传输时可能为 application/zip
+    "pdf": {"application/pdf"},
+    "png": {"image/png"},
+    "jpg": {"image/jpeg"},
+    "jpeg": {"image/jpeg"},
+}
+
+# 魔数签名（文件头部十六进制）
+FILE_MAGIC_SIGNATURES = {
+    "pdf": [b"%PDF"],
+    "png": [b"\x89PNG\r\n\x1a\n"],
+    "jpg": [b"\xff\xd8\xff"],
+    "jpeg": [b"\xff\xd8\xff"],
+    "docx": [b"PK\x03\x04"],  # ZIP 容器头
+}
 
 
 def allowed_file(filename):
     return "." in filename and filename.rsplit(".", 1)[1].lower() in ALLOWED_EXTENSIONS
 
 
-def sanitize_input(text, max_length=50000):
+def validate_file_content(file_storage):
     """
-    输入清洗：去除首尾空白、截断超长输入、移除空字节
+    对上传文件进行多层安全校验（扩展名 + MIME 类型 + 魔数签名）
     Args:
-        text: 待清洗的文本
-        max_length: 最大允许长度，默认50000
+        file_storage: werkzeug FileStorage 对象
     Returns:
-        清洗后的字符串
+        (bool, str, bytes): (是否通过, 错误信息, 文件字节内容)
     """
-    if not isinstance(text, str):
-        return ""
-    text = text.strip()
-    text = text.replace("\x00", "")
-    if len(text) > max_length:
-        text = text[:max_length]
-    return text
+    filename = file_storage.filename or ""
+    ext = filename.rsplit(".", 1)[1].lower() if "." in filename else ""
+
+    # 1. 扩展名检查
+    if not ext or ext not in ALLOWED_EXTENSIONS:
+        return False, f"不支持的文件格式: {ext or '未知'}", b""
+
+    # 2. MIME 类型检查
+    content_type = (file_storage.content_type or "").lower()
+    allowed_mimes = MIME_TYPE_MAP.get(ext, set())
+    if allowed_mimes and content_type and content_type not in allowed_mimes:
+        return False, f"文件 MIME 类型不匹配: 期望 {allowed_mimes}，实际 {content_type}", b""
+
+    # 3. 读取文件内容做魔数检测
+    file_bytes = file_storage.read()
+
+    if ext in FILE_MAGIC_SIGNATURES:
+        sig_match = any(file_bytes.startswith(sig) for sig in FILE_MAGIC_SIGNATURES[ext])
+        if not sig_match:
+            hex_preview = file_bytes[:16].hex()
+            return False, f"文件魔数签名校验失败: 扩展名 {ext} 与实际内容不匹配 ({hex_preview})", b""
+
+    return True, "", file_bytes
 
 
 def validate_model_id(model_id):
@@ -341,115 +462,11 @@ def index():
 
 
 # ============================================================================
-# 配置API
+# 配置API（从 routes/config Blueprint 注册）
 # ============================================================================
 
-@app.route("/api/models")
-def api_models():
-    """获取所有可用模型"""
-    return jsonify({"models": get_models_for_template()})
-
-
-@app.route("/api/models/free")
-def api_free_models():
-    """获取免费模型"""
-    return jsonify({"models": get_free_models_for_template()})
-
-
-@app.route("/api/models/recommended/<capability>")
-def api_recommended_models(capability):
-    """根据能力推荐模型"""
-    return jsonify({"models": get_models_by_capability(capability)})
-
-
-@app.route("/api/modules")
-def api_modules():
-    return jsonify({"modules": get_modules_metadata()})
-
-
-@app.route("/api/scenes")
-def api_scenes():
-    return jsonify({"scenes": get_scenes_metadata()})
-
-
-@app.route("/api/providers")
-def api_providers():
-    """获取供应商预设列表"""
-    return jsonify({"providers": PROVIDER_PRESETS})
-
-
-@app.route("/api/test-connection", methods=["POST"])
-def api_test_connection():
-    """
-    测试模型连接
-    Request body:
-    {
-        "base_url": "https://...",
-        "api_key": "sk-...",
-        "model": "glm-4-flash"
-    }
-    """
-    import requests as req
-
-    data = request.get_json()
-    if not data:
-        return jsonify({"error": "请求数据为空"}), 400
-
-    base_url = sanitize_input(data.get("base_url", ""), max_length=500)
-    api_key = sanitize_input(data.get("api_key", ""), max_length=200)
-    model = sanitize_input(data.get("model", ""), max_length=100)
-
-    if not base_url:
-        return jsonify({"error": "API地址不能为空"}), 400
-
-    # 本地模型（localhost）允许空API Key
-    is_localhost = base_url.startswith("http://localhost") or base_url.startswith("http://127.0.0.1")
-    if not api_key and not is_localhost:
-        return jsonify({"error": "API Key不能为空"}), 400
-
-    url = f"{base_url}/chat/completions"
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json"
-    }
-    payload = {
-        "model": model,
-        "messages": [{"role": "user", "content": "你好"}],
-        "max_tokens": 10,
-    }
-
-    try:
-        session = req.Session()
-        session.trust_env = False
-        response = session.post(url, headers=headers, json=payload, timeout=30)
-
-        if response.status_code == 200:
-            result = response.json()
-            usage = result.get("usage", {})
-            return jsonify({
-                "success": True,
-                "message": "连接成功！",
-                "model": result.get("model", model),
-                "usage": usage,
-            })
-        else:
-            error_text = response.text[:200]
-            try:
-                error_json = response.json()
-                error_msg = error_json.get("error", {}).get("message", error_text)
-            except Exception:
-                error_msg = error_text
-            return jsonify({
-                "success": False,
-                "message": f"连接失败 (HTTP {response.status_code}): {error_msg}",
-            })
-
-    except req.exceptions.Timeout:
-        return jsonify({"success": False, "message": "连接超时，请检查网络或API地址"})
-    except req.exceptions.ConnectionError:
-        return jsonify({"success": False, "message": "无法连接到服务器，请检查API地址"})
-    except Exception as e:
-        return jsonify({"success": False, "message": f"测试失败: {str(e)}"})
+from routes.config import bp as config_bp
+app.register_blueprint(config_bp)
 
 
 # ============================================================================
@@ -468,11 +485,15 @@ def upload_file():
     if not allowed_file(file.filename):
         return jsonify({"error": f"不支持的文件格式，仅支持: {', '.join(ALLOWED_EXTENSIONS)}"}), 400
 
+    # 文件内容安全校验（MIME + 魔数）
+    is_valid, err_msg, file_bytes = validate_file_content(file)
+    if not is_valid:
+        return jsonify({"error": err_msg}), 400
+
     try:
         filename = file.filename or "upload"
         filename = secure_filename(filename)
         ext = filename.rsplit(".", 1)[1].lower() if "." in filename else "txt"
-        file_bytes = file.read()
 
         if ext == "docx":
             content = extract_text_from_docx(file_bytes)
@@ -513,24 +534,10 @@ def upload_file():
 # 生成模式API
 # ============================================================================
 
-@rate_limit("10 per minute")
 @app.route("/api/generate", methods=["POST"])
+@rate_limit("10 per minute")
+@require_quota
 def api_generate():
-    """
-    多模型并行生成
-    Request body:
-    {
-        "topic": "写作主题",
-        "requirements": "具体要求",
-        "model_ids": ["glm-4-flash", "deepseek/..."],
-        "custom_keys": {"zhipu": "sk-xxx", "openrouter": "sk-xxx"},  // BYOK
-        "scene_id": "social_media",
-        "word_count": 1500,
-        "must_include": ["关键词1", "关键词2"],
-        "must_avoid": ["避免词"],
-        "style_sample": "风格参考文本"
-    }
-    """
     data = request.get_json()
     if not data:
         return jsonify({"error": "请求数据为空"}), 400
@@ -556,7 +563,6 @@ def api_generate():
     if len(model_ids) > max_models:
         return jsonify({"error": f"当前版本最多支持{max_models}个模型同时生成"}), 400
 
-    # 解析模型配置
     model_configs = []
     for mid in model_ids:
         config, error = resolve_model_config(mid, custom_keys)
@@ -573,7 +579,6 @@ def api_generate():
         })
 
     try:
-        # 并行生成
         versions = parallel_generate(
             topic=topic,
             requirements=requirements,
@@ -585,12 +590,22 @@ def api_generate():
             style_sample=style_sample,
         )
 
-        # 特色标注（商业版功能）
         if check_feature("version_tagging"):
             tag_config = model_configs[0]["config"]
             versions = tag_all_versions(versions, tag_config)
 
         task_id = datetime.now().strftime("%Y%m%d_%H%M%S")
+
+        # 用量记录
+        input_chars = len(topic) + len(requirements)
+        output_chars = sum(len(v.get("content", "")) for v in versions)
+        record_usage(
+            operation="generate",
+            model_used=",".join(model_ids[:3]),
+            input_chars=input_chars,
+            output_chars=output_chars,
+            status="success",
+        )
 
         return jsonify({
             "task_id": task_id,
@@ -610,21 +625,10 @@ def api_generate():
 # 优化模式API
 # ============================================================================
 
-@rate_limit("10 per minute")
 @app.route("/api/optimize", methods=["POST"])
+@rate_limit("10 per minute")
+@require_quota
 def api_optimize():
-    """
-    多模型并行优化草稿
-    Request body:
-    {
-        "draft": "原始草稿内容",
-        "requirements": "优化要求",
-        "model_ids": ["glm-4-flash", "deepseek/..."],
-        "custom_keys": {"zhipu": "sk-xxx"},
-        "scene_id": "business",
-        "style_sample": "风格参考"
-    }
-    """
     data = request.get_json()
     if not data:
         return jsonify({"error": "请求数据为空"}), 400
@@ -671,12 +675,21 @@ def api_optimize():
             style_sample=style_sample,
         )
 
-        # 特色标注（商业版功能）
         if check_feature("version_tagging"):
             tag_config = model_configs[0]["config"]
             versions = tag_all_versions(versions, tag_config)
 
         task_id = datetime.now().strftime("%Y%m%d_%H%M%S")
+
+        input_chars = len(draft) + len(requirements)
+        output_chars = sum(len(v.get("content", "")) for v in versions)
+        record_usage(
+            operation="optimize",
+            model_used=",".join(model_ids[:3]),
+            input_chars=input_chars,
+            output_chars=output_chars,
+            status="success",
+        )
 
         return jsonify({
             "task_id": task_id,
@@ -695,13 +708,11 @@ def api_optimize():
 # 融合推荐API
 # ============================================================================
 
-@rate_limit("5 per minute")
 @app.route("/api/fusion", methods=["POST"])
+@rate_limit("5 per minute")
+@require_quota
 def api_fusion():
-    """
-    高级融合推荐（商业版功能）
-    支持手动指定每条融合指令的来源版本和吸收内容
-    """
+    """高级融合推荐（商业版功能）"""
     if not check_feature("advanced_fusion"):
         return jsonify({"error": "高级融合为商业版功能，请升级许可证。开源版可使用基础融合: /api/fusion/basic"}), 402
 
@@ -738,6 +749,14 @@ def api_fusion():
 
         task_id = datetime.now().strftime("%Y%m%d_%H%M%S")
 
+        record_usage(
+            operation="fusion",
+            model_used=fusion_model_id,
+            input_chars=len(main_version_content) + sum(len(v.get("content", "")) for v in other_versions),
+            output_chars=len(fused_content),
+            status="success",
+        )
+
         return jsonify({
             "task_id": task_id,
             "success": True,
@@ -750,13 +769,11 @@ def api_fusion():
         return jsonify({"error": "融合过程出错，详见服务器日志"}), 500
 
 
-@rate_limit("10 per minute")
 @app.route("/api/fusion/basic", methods=["POST"])
+@rate_limit("10 per minute")
+@require_quota
 def api_fusion_basic():
-    """
-    基础融合（开源版可用）
-    自动吸收所有版本的精华，生成一个融合版本
-    """
+    """基础融合（开源版可用）"""
     data = request.get_json()
     if not data:
         return jsonify({"error": "请求数据为空"}), 400
@@ -779,7 +796,6 @@ def api_fusion_basic():
         return jsonify({"error": error}), 400
 
     try:
-        # 基础融合：自动生成融合指令，吸收所有其他版本的精华
         auto_instructions = []
         for v in other_versions:
             auto_instructions.append(
@@ -795,6 +811,14 @@ def api_fusion_basic():
         )
 
         task_id = datetime.now().strftime("%Y%m%d_%H%M%S")
+
+        record_usage(
+            operation="fusion_basic",
+            model_used=fusion_model_id,
+            input_chars=len(main_version_content) + sum(len(v.get("content", "")) for v in other_versions),
+            output_chars=len(fused_content),
+            status="success",
+        )
 
         return jsonify({
             "task_id": task_id,
@@ -812,10 +836,10 @@ def api_fusion_basic():
 # 审核模式API（保留原有功能）
 # ============================================================================
 
-@rate_limit("10 per minute")
 @app.route("/api/review", methods=["POST"])
+@rate_limit("10 per minute")
+@require_quota
 def api_review():
-    """审核模式（保留原有功能）"""
     data = request.get_json()
     if not data:
         return jsonify({"error": "请求数据为空"}), 400
@@ -854,6 +878,16 @@ def api_review():
         with open(result_path, "w", encoding="utf-8") as f:
             json.dump(result, f, ensure_ascii=False, indent=2)
 
+        output_chars = len(result.get("review1", "")) + len(result.get("review2", "")) \
+                     + len(result.get("comparison", "")) + len(result.get("optimized", ""))
+        record_usage(
+            operation="review",
+            model_used=f"{model_a_id},{model_b_id}",
+            input_chars=len(content),
+            output_chars=output_chars,
+            status="success",
+        )
+
         return jsonify({
             "task_id": task_id,
             "success": True,
@@ -880,10 +914,9 @@ def api_review():
 # ============================================================================
 
 @app.route("/api/compare", methods=["POST"])
+@require_quota
 def api_compare():
-    """
-    语义化文档比对（商业版功能）
-    """
+    """语义化文档比对（商业版功能）"""
     if not check_feature("semantic_compare"):
         return jsonify({"error": "语义化文档比对为商业版功能，请升级许可证"}), 402
 
@@ -919,6 +952,14 @@ def api_compare():
 
         task_id = datetime.now().strftime("%Y%m%d_%H%M%S")
 
+        record_usage(
+            operation="compare",
+            model_used=model_id,
+            input_chars=len(version_a) + len(version_b),
+            output_chars=len(result),
+            status="success",
+        )
+
         return jsonify({
             "task_id": task_id,
             "success": True,
@@ -940,6 +981,10 @@ def api_compare():
 
 @app.route("/api/download/<task_id>/<format_type>")
 def download_result(task_id, format_type):
+    # N9: 路径穿越防护 — task_id 仅允许字母数字下划线
+    import re
+    if not re.match(r'^[a-zA-Z0-9_]+$', task_id):
+        return jsonify({"error": "无效的任务ID"}), 400
     result_path = RESULT_FOLDER / f"{task_id}_result.json"
     if not result_path.exists():
         return jsonify({"error": "结果文件不存在，请重新审核"}), 404
@@ -988,210 +1033,60 @@ def download_result(task_id, format_type):
 
 
 # ============================================================================
-# 用户认证API
+# 商业功能端点（开源版统一返回 402 Payment Required）
 # ============================================================================
 
 @app.route("/api/auth/register", methods=["POST"])
 def api_register():
     """用户注册（商业版功能）"""
-    if not check_feature("user_management"):
-        return jsonify({"error": "用户管理为商业版功能，请升级许可证"}), 402
-
-    data = request.get_json()
-    if not data:
-        return jsonify({"error": "请求数据为空"}), 400
-
-    username = sanitize_input(data.get("username", ""), max_length=50)
-    password = data.get("password", "").strip()
-
-    if not username or not password:
-        return jsonify({"error": "用户名和密码不能为空"}), 400
-    if len(username) < 3:
-        return jsonify({"error": "用户名至少3个字符"}), 400
-    if len(password) < 6:
-        return jsonify({"error": "密码至少6个字符"}), 400
-
-    try:
-        user_id = create_user(username, password)
-        api_key = create_api_key(user_id)
-        log_audit(user_id, getattr(g, "request_id", ""), "register",
-                 ip_address=request.remote_addr)
-        logger.info(f"新用户注册: {username}")
-        return jsonify({
-            "success": True,
-            "user_id": user_id,
-            "username": username,
-            "tier": "free",
-            "api_key": api_key,
-            "message": "注册成功，请妥善保管您的API Key"
-        })
-    except Exception as e:
-        if "UNIQUE constraint" in str(e):
-            return jsonify({"error": "用户名已存在"}), 400
-        logger.exception("注册失败")
-        return jsonify({"error": "注册失败"}), 500
+    return jsonify({"error": "用户管理为商业版功能，请升级许可证"}), 402
 
 
 @app.route("/api/auth/login", methods=["POST"])
 def api_login():
     """用户登录（商业版功能）"""
-    if not check_feature("user_management"):
-        return jsonify({"error": "用户管理为商业版功能，请升级许可证"}), 402
-
-    data = request.get_json()
-    if not data:
-        return jsonify({"error": "请求数据为空"}), 400
-
-    username = sanitize_input(data.get("username", ""), max_length=50)
-    password = data.get("password", "").strip()
-
-    if not username or not password:
-        return jsonify({"error": "用户名和密码不能为空"}), 400
-
-    user = authenticate_user(username, password)
-    if not user:
-        return jsonify({"error": "用户名或密码错误"}), 401
-
-    api_keys = get_user_api_keys(user["id"])
-    quota_info = {
-        "tier": user["tier"],
-        "quota_monthly": user["quota_monthly"],
-        "quota_used": user["quota_used"],
-        "quota_remaining": user["quota_monthly"] - user["quota_used"],
-    }
-
-    log_audit(user["id"], getattr(g, "request_id", ""), "login",
-             ip_address=request.remote_addr)
-
-    return jsonify({
-        "success": True,
-        "user_id": user["id"],
-        "username": user["username"],
-        "tier": user["tier"],
-        "api_keys": api_keys,
-        "quota": quota_info,
-    })
+    return jsonify({"error": "用户管理为商业版功能，请升级许可证"}), 402
 
 
-@app.route("/api/auth/apikey", methods=["POST"])
-def api_create_apikey():
-    """创建新的API Key"""
-    data = request.get_json()
-    if not data:
-        return jsonify({"error": "请求数据为空"}), 400
-
-    if not check_feature("user_management"):
-        return jsonify({"error": "用户管理为商业版功能，请升级许可证"}), 402
-
-    api_key_header = request.headers.get("X-API-Key") or request.headers.get("Authorization", "").replace("Bearer ", "")
-    if not api_key_header:
-        return jsonify({"error": "未提供API Key"}), 401
-
-    user = get_user_by_api_key(api_key_header)
-    if not user:
-        return jsonify({"error": "无效的API Key"}), 401
-
-    provider = data.get("provider")
-    new_key = create_api_key(user["id"], provider)
-
-    log_audit(user["id"], getattr(g, "request_id", ""), "create_apikey",
-             resource=provider, ip_address=request.remote_addr)
-
-    return jsonify({
-        "success": True,
-        "api_key": new_key,
-        "message": "API Key创建成功，请妥善保管"
-    })
+@app.route("/api/auth/logout", methods=["POST"])
+def api_logout():
+    """用户登出（商业版功能）"""
+    return jsonify({"error": "用户管理为商业版功能，请升级许可证"}), 402
 
 
-@app.route("/api/auth/apikey/revoke", methods=["POST"])
-def api_revoke_apikey():
-    """吊销API Key（商业版功能）"""
-    if not check_feature("user_management"):
-        return jsonify({"error": "用户管理为商业版功能，请升级许可证"}), 402
-
-    data = request.get_json()
-    if not data:
-        return jsonify({"error": "请求数据为空"}), 400
-
-    api_key_header = request.headers.get("X-API-Key") or request.headers.get("Authorization", "").replace("Bearer ", "")
-    if not api_key_header:
-        return jsonify({"error": "未提供API Key"}), 401
-
-    user = get_user_by_api_key(api_key_header)
-    if not user:
-        return jsonify({"error": "无效的API Key"}), 401
-
-    key_prefix = data.get("key_prefix")
-    if not key_prefix:
-        return jsonify({"error": "未指定要吊销的Key"}), 400
-
-    if revoke_api_key(key_prefix, user["id"]):
-        log_audit(user["id"], getattr(g, "request_id", ""), "revoke_apikey",
-                 resource=key_prefix, ip_address=request.remote_addr)
-        return jsonify({"success": True, "message": "API Key已吊销"})
-    return jsonify({"error": "Key不存在或已吊销"}), 404
+@app.route("/api/account/me", methods=["GET"])
+def api_account_me():
+    """账户信息（商业版功能）"""
+    return jsonify({"error": "账户管理为商业版功能，请升级许可证"}), 402
 
 
-@app.route("/api/auth/usage", methods=["GET"])
-def api_usage():
-    """获取用量统计（商业版功能）"""
-    if not check_feature("user_management"):
-        return jsonify({"error": "用量统计为商业版功能，请升级许可证"}), 402
+@app.route("/api/account/api-keys", methods=["GET", "POST"])
+def api_account_api_keys():
+    """API Key 管理（商业版功能）"""
+    return jsonify({"error": "API Key 管理为商业版功能，请升级许可证"}), 402
 
-    api_key_header = request.headers.get("X-API-Key") or request.headers.get("Authorization", "").replace("Bearer ", "")
-    if not api_key_header:
-        return jsonify({"error": "未提供API Key"}), 401
 
-    user = get_user_by_api_key(api_key_header)
-    if not user:
-        return jsonify({"error": "无效的API Key"}), 401
+@app.route("/api/account/api-keys/revoke", methods=["POST"])
+def api_account_api_keys_revoke():
+    """吊销 API Key（商业版功能）"""
+    return jsonify({"error": "API Key 管理为商业版功能，请升级许可证"}), 402
 
-    days = request.args.get("days", 30, type=int)
-    summary = get_user_usage_summary(user["id"], days)
 
-    return jsonify({
-        "success": True,
-        "user": {
-            "id": user["id"],
-            "username": user["username"],
-            "tier": user["tier"],
-            "quota_monthly": user["quota_monthly"],
-            "quota_used": user["quota_used"],
-        },
-        "usage": summary,
-    })
+@app.route("/api/account/usage", methods=["GET"])
+def api_account_usage():
+    """用量统计（商业版功能）"""
+    return jsonify({"error": "用量统计为商业版功能，请升级许可证"}), 402
+
+
+@app.route("/api/account/usage/recent", methods=["GET"])
+def api_account_usage_recent():
+    """最近用量（商业版功能）"""
+    return jsonify({"error": "用量统计为商业版功能，请升级许可证"}), 402
 
 
 # ============================================================================
-# 健康检查
+# 健康检查 / 版本
 # ============================================================================
-
-@app.route("/api/health")
-def health():
-    edition_info = get_current_edition_info()
-    return jsonify({
-        "status": "ok",
-        "edition": edition_info["edition"],
-        "edition_name": edition_info["edition_name"],
-        "free_models": get_free_models_for_template(),
-        "local_models": get_local_models_for_template(),
-        "all_models": get_models_for_template()
-    })
-
-
-@app.route("/api/version")
-def api_version():
-    """获取当前版本信息和功能矩阵"""
-    edition_info = get_current_edition_info()
-    return jsonify({
-        "edition": edition_info["edition"],
-        "edition_name": edition_info["edition_name"],
-        "expiry_date": edition_info.get("expiry_date"),
-        "seats": edition_info.get("seats"),
-        "features": edition_info["features"],
-        "feature_matrix": get_feature_matrix_for_display(),
-    })
 
 
 if __name__ == "__main__":

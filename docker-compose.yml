@@ -25,17 +25,19 @@ services:
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
       - DASHSCOPE_API_KEY=${DASHSCOPE_API_KEY:-}
       - NVIDIA_API_KEY=${NVIDIA_API_KEY:-}
+      - DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY:-}
 
       # 安全配置
       - FLASK_SECRET_KEY=${FLASK_SECRET_KEY:-}
       - FLASK_DEBUG=0
-
-      # 离线模式（true = 只使用本地模型）
-      - ONLY_LOCAL_MODE=${ONLY_LOCAL_MODE:-false}
+      - CORS_ORIGINS=${CORS_ORIGINS:-}
 
       # Ollama 本地模型配置
       - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://ollama:11434/v1}
       - OLLAMA_DEFAULT_MODEL=${OLLAMA_DEFAULT_MODEL:-qwen2.5:72b}
+
+      # 速率限制；生产多实例建议配合 redis profile 使用 redis://redis:6379
+      - RATE_LIMIT_STORAGE_URI=${RATE_LIMIT_STORAGE_URI:-memory://}
 
       # 端口配置
       - PORT=8080
@@ -47,8 +49,12 @@ services:
       - ./results:/app/results
       - ./logs:/app/logs
 
-    depends_on:
-      - ollama
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
     restart: unless-stopped
     networks:
       - copywriting-net
@@ -60,6 +66,7 @@ services:
   ollama:
     image: ollama/ollama:latest
     container_name: copywriting-ollama
+    profiles: ["local"]
     ports:
       - "11434:11434"
     environment:
@@ -80,6 +87,22 @@ services:
     networks:
       - copywriting-net
 
+  # ------------------------------------------------------------
+  # Redis 限流存储（可选）
+  # 使用方式:
+  #   RATE_LIMIT_STORAGE_URI=redis://redis:6379 docker compose --profile redis up -d
+  # ------------------------------------------------------------
+  redis:
+    image: redis:7-alpine
+    container_name: copywriting-redis
+    profiles: ["redis"]
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    restart: unless-stopped
+    networks:
+      - copywriting-net
+
 # ------------------------------------------------------------
 # 网络配置
 # ------------------------------------------------------------
@@ -92,4 +115,6 @@ networks:
 # ------------------------------------------------------------
 volumes:
   ollama-data:
+    driver: local
+  redis-data:
     driver: local

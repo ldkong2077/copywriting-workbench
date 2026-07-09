@@ -175,6 +175,7 @@ ALL_MODELS = BUILTIN_FREE_MODELS + BYOK_MODELS
 # ========== 本地部署模型（无需API Key）==========
 # 企业私有部署场景，数据不出本地
 # base_url 使用 OLLAMA_BASE_URL 环境变量，支持 Docker 等不同部署环境
+# ⚠️ Docker 部署注意：在容器内 localhost 指向容器自身，需设置为 http://ollama:11434/v1
 _LOCAL_OLLAMA_BASE = os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434/v1")
 
 LOCAL_MODELS = [
@@ -276,6 +277,9 @@ ONLY_LOCAL_MODE = os.environ.get("ONLY_LOCAL_MODE", "false").lower() == "true"
 # 本地模型（Ollama）的默认配置
 OLLAMA_BASE_URL = os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434/v1")
 OLLAMA_DEFAULT_MODEL = os.environ.get("OLLAMA_DEFAULT_MODEL", "qwen2.5:72b")
+
+# 版本号
+APP_VERSION = "1.1.0"
 
 # ========== 请求配置 ==========
 TIMEOUT = 300

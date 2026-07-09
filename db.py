@@ -8,6 +8,8 @@ import sqlite3
 import hashlib
 import secrets
 import logging
+import os
+from urllib.parse import unquote, urlparse
 from datetime import datetime, timedelta
 from pathlib import Path
 from contextlib import contextmanager
@@ -15,7 +17,27 @@ from contextlib import contextmanager
 logger = logging.getLogger(__name__)
 
 BASE_DIR = Path(__file__).parent
-DB_PATH = BASE_DIR / "copywriting.db"
+
+
+def _resolve_sqlite_path():
+    """从 DATABASE_URL 解析 SQLite 路径；未配置时使用项目内默认数据库。"""
+    database_url = os.environ.get("DATABASE_URL", "").strip()
+    if database_url.startswith("sqlite:///"):
+        parsed = urlparse(database_url)
+        if parsed.netloc:
+            return Path(f"/{parsed.netloc}{unquote(parsed.path)}")
+        parsed_path = unquote(parsed.path)
+        if parsed_path.startswith("//"):
+            parsed_path = "/" + parsed_path.lstrip("/")
+        return Path(parsed_path)
+    if database_url.startswith("sqlite://"):
+        parsed = urlparse(database_url)
+        if parsed.path:
+            return Path(unquote(parsed.path))
+    return BASE_DIR / "copywriting.db"
+
+
+DB_PATH = _resolve_sqlite_path()
 
 
 # ============================================================================
@@ -24,8 +46,13 @@ DB_PATH = BASE_DIR / "copywriting.db"
 
 def get_db():
     """获取数据库连接（每次请求创建新连接，SQLite线程安全）"""
-    conn = sqlite3.connect(DB_PATH, detect_types=sqlite3.PARSE_DECLTYPES)
+    db_path = Path(DB_PATH)
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(db_path, detect_types=sqlite3.PARSE_DECLTYPES, timeout=10)
     conn.row_factory = sqlite3.Row
+    # N1: 启用 WAL 模式提升并发写入能力，避免多 worker 下 database is locked
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=5000")
     return conn
 
 
@@ -75,22 +102,26 @@ def init_db():
                 is_active INTEGER DEFAULT 1,
                 created_at TEXT DEFAULT CURRENT_TIMESTAMP,
                 last_used_at TEXT,
+                expires_at TEXT,
                 FOREIGN KEY (user_id) REFERENCES users(id)
             )
         """)
 
-        # 用量日志表
+        # 用量日志表（v1.1 增加 api_key_prefix, model_count, quota_cost）
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS usage_logs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_id INTEGER,
+                user_id INTEGER NOT NULL,
+                api_key_prefix TEXT,
                 request_id TEXT,
                 operation TEXT NOT NULL,
                 model_used TEXT,
-                input_chars INTEGER,
-                output_chars INTEGER,
-                duration_ms INTEGER,
-                status TEXT,
+                model_count INTEGER DEFAULT 1,
+                input_chars INTEGER DEFAULT 0,
+                output_chars INTEGER DEFAULT 0,
+                quota_cost INTEGER DEFAULT 0,
+                duration_ms INTEGER DEFAULT 0,
+                status TEXT NOT NULL,
                 error_message TEXT,
                 created_at TEXT DEFAULT CURRENT_TIMESTAMP,
                 FOREIGN KEY (user_id) REFERENCES users(id)
@@ -113,13 +144,60 @@ def init_db():
             )
         """)
 
-        # 索引
+        # 索引（v1.1 规范）
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_api_keys_hash ON api_keys(key_hash)")
-        cursor.execute("CREATE INDEX IF NOT EXISTS idx_usage_logs_user ON usage_logs(user_id)")
-        cursor.execute("CREATE INDEX IF NOT EXISTS idx_audit_logs_user ON audit_logs(user_id)")
-        cursor.execute("CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at)")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_usage_user_created ON usage_logs(user_id, created_at)")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_usage_operation ON usage_logs(operation)")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_audit_user_created ON audit_logs(user_id, created_at)")
 
         logger.info("[数据库] 初始化完成")
+
+    _ensure_schema_compatibility()
+
+
+def _get_table_columns(cursor, table_name: str) -> set[str]:
+    cursor.execute(f"PRAGMA table_info({table_name})")
+    return {row[1] for row in cursor.fetchall()}
+
+
+def _ensure_schema_compatibility():
+    """为旧版 SQLite 数据库补齐 v1.1 生产字段，保证平滑升级。"""
+    with get_db_cursor() as cursor:
+        usage_columns = _get_table_columns(cursor, "usage_logs")
+        usage_additions = {
+            "api_key_prefix": "TEXT",
+            "model_count": "INTEGER DEFAULT 1",
+            "quota_cost": "INTEGER DEFAULT 0",
+        }
+        for column, ddl in usage_additions.items():
+            if column not in usage_columns:
+                cursor.execute(f"ALTER TABLE usage_logs ADD COLUMN {column} {ddl}")
+
+        user_columns = _get_table_columns(cursor, "users")
+        user_additions = {
+            "tier": "TEXT DEFAULT 'free'",
+            "quota_monthly": "INTEGER DEFAULT 100",
+            "quota_used": "INTEGER DEFAULT 0",
+            "quota_reset_at": "TEXT",
+            "is_active": "INTEGER DEFAULT 1",
+            "last_login": "TEXT",
+        }
+        for column, ddl in user_additions.items():
+            if column not in user_columns:
+                cursor.execute(f"ALTER TABLE users ADD COLUMN {column} {ddl}")
+
+        api_key_columns = _get_table_columns(cursor, "api_keys")
+        api_key_additions = {
+            "provider": "TEXT",
+            "is_active": "INTEGER DEFAULT 1",
+            "last_used_at": "TEXT",
+            "expires_at": "TEXT",
+        }
+        for column, ddl in api_key_additions.items():
+            if column not in api_key_columns:
+                cursor.execute(f"ALTER TABLE api_keys ADD COLUMN {column} {ddl}")
+
+        logger.info("[数据库] 兼容性迁移完成")
 
 
 # ============================================================================
@@ -184,12 +262,22 @@ def get_user_by_api_key(key: str) -> dict | None:
     with get_db() as conn:
         cursor = conn.cursor()
         cursor.execute("""
-            SELECT u.* FROM users u
+            SELECT u.*, ak.expires_at FROM users u
             JOIN api_keys ak ON u.id = ak.user_id
             WHERE ak.key_hash = ? AND ak.is_active = 1 AND u.is_active = 1
         """, (key_hash,))
         row = cursor.fetchone()
         if row:
+            # S4: 检查 API Key 是否已过期
+            expires_at = row.get("expires_at") if isinstance(row, dict) else row["expires_at"]
+            if expires_at:
+                try:
+                    from datetime import datetime as _dt
+                    if _dt.now().isoformat() > expires_at:
+                        logger.warning(f"[认证] API Key 已过期 (expires_at={expires_at})")
+                        return None
+                except Exception as e:
+                    logger.warning(f"[认证] API Key 过期检查异常: {e}")
             # 更新最后使用时间
             cursor.execute("UPDATE api_keys SET last_used_at = ? WHERE key_hash = ?",
                           (datetime.now().isoformat(), key_hash))
@@ -204,20 +292,26 @@ def check_and_update_quota(user_id: int) -> tuple[bool, str]:
     with get_db() as conn:
         cursor = conn.cursor()
         cursor.execute("SELECT * FROM users WHERE id = ?", (user_id,))
-        user = dict(cursor.fetchone())
-
-        if not user:
+        row = cursor.fetchone()
+        if not row:
             return False, "用户不存在"
+        user = dict(row)
 
         # 检查配额重置周期
-        reset_at = datetime.strptime(user["quota_reset_at"], "%Y-%m-%d")
-        if datetime.now() > reset_at + timedelta(days=31):
-            # 重置配额
+        quota_reset_at = user.get("quota_reset_at") or datetime.now().strftime("%Y-%m-01")
+        try:
+            reset_at = datetime.strptime(quota_reset_at, "%Y-%m-%d")
+            if datetime.now() > reset_at + timedelta(days=31):
+                cursor.execute("""
+                    UPDATE users SET quota_used = 0, quota_reset_at = ?
+                    WHERE id = ?
+                """, (datetime.now().strftime("%Y-%m-01"), user_id))
+                return True, "配额已重置"
+        except ValueError:
             cursor.execute("""
-                UPDATE users SET quota_used = 0, quota_reset_at = ?
+                UPDATE users SET quota_reset_at = ?
                 WHERE id = ?
             """, (datetime.now().strftime("%Y-%m-01"), user_id))
-            return True, "配额已重置"
 
         # 检查配额限制
         if user["quota_used"] >= user["quota_monthly"]:
@@ -284,16 +378,22 @@ def revoke_api_key(key_prefix: str, user_id: int) -> bool:
 # ============================================================================
 
 def log_usage(user_id: int, request_id: str, operation: str,
-             model_used: str = None, input_chars: int = 0,
-             output_chars: int = 0, duration_ms: int = 0,
-             status: str = "success", error_message: str = None):
-    """记录API使用日志"""
+             model_used: str = None, model_count: int = 1,
+             input_chars: int = 0, output_chars: int = 0,
+             quota_cost: int = 0, duration_ms: int = 0,
+             status: str = "success", error_message: str = None,
+             api_key_prefix: str = None):
+    """记录API使用日志（v1.1 增加 model_count, quota_cost, api_key_prefix）"""
     with get_db_cursor() as cursor:
         cursor.execute("""
             INSERT INTO usage_logs
-            (user_id, request_id, operation, model_used, input_chars, output_chars, duration_ms, status, error_message)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (user_id, request_id, operation, model_used, input_chars, output_chars, duration_ms, status, error_message))
+            (user_id, request_id, operation, model_used, model_count,
+             input_chars, output_chars, quota_cost, duration_ms,
+             status, error_message, api_key_prefix)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (user_id, request_id, operation, model_used, model_count,
+              input_chars, output_chars, quota_cost, duration_ms,
+              status, error_message, api_key_prefix))
 
 
 def get_user_usage_summary(user_id: int, days: int = 30) -> dict:
