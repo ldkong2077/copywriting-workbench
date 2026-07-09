@@ -99,9 +99,6 @@
 ### 安装运行
 
 ```bash
-# 进入开源版目录
-cd open-source-release
-
 # 安装依赖
 pip install -r requirements.txt
 
@@ -146,7 +143,6 @@ docker-compose up -d
 ## 项目结构
 
 ```
-open-source-release/
 ├── app.py                  # Flask Web 应用（主入口、路由、中间件、版本门控）
 ├── config.py               # 模型配置与供应商预设
 ├── db.py                   # SQLite 数据库（用量、任务等本地数据）
